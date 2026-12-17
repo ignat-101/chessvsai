@@ -1,0 +1,16 @@
+import { EndpointError } from 'sdk';
+import { accessState, reserveGame } from '../lib/access.js';
+import { validGameId } from '../lib/monetization.js';
+
+export default async function (input = {}, ctx = {}) {
+  const userId = ctx.initData?.user?.id;
+  if (userId == null) throw new EndpointError('Откройте мини-приложение в Telegram.', { code: 'TELEGRAM_REQUIRED' });
+  const action = input?.action ?? 'state';
+  if (action === 'state') return accessState(userId, input?.gameId);
+  if (action === 'check') return accessState(userId, input?.gameId, true);
+  if (action === 'start') {
+    if (!validGameId(input?.gameId)) throw new EndpointError('Некорректный идентификатор партии.', { code: 'INVALID_GAME_ID' });
+    return reserveGame(userId, input.gameId);
+  }
+  throw new EndpointError('Неизвестное действие.', { code: 'INVALID_ACTION' });
+}
