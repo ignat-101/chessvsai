@@ -1,12 +1,31 @@
 {
   "name": "chessvsai",
   "private": true,
-  "devDependencies": {
-    "@tgcloud/cli": "^0.3.0"
-  },
+  "type": "module",
   "scripts": {
-    "deploy": "tgcloud push",
+    "sync:ai": "node scripts/sync-ai.mjs",
+    "dev": "npm run sync:ai && next dev --hostname 0.0.0.0",
+    "build": "npm run sync:ai && next build",
+    "start": "node scripts/serve.mjs",
+    "typecheck": "next typegen && tsc --noEmit",
+    "test": "npm run sync:ai && node --test tests/*.test.mjs",
+    "deploy": "npm run build && tgcloud push",
     "status": "tgcloud status",
     "run": "tgcloud run"
+  },
+  "dependencies": {
+    "next": "16.4.6",
+    "react": "19.2.6",
+    "react-dom": "19.2.6"
+  },
+  "devDependencies": {
+    "@tailwindcss/postcss": "4.1.17",
+    "@tgcloud/cli": "^0.3.0",
+    "@types/node": "22.19.15",
+    "@types/react": "19.2.14",
+    "@types/react-dom": "19.2.3",
+    "postcss": "8.5.23",
+    "tailwindcss": "4.1.17",
+    "typescript": "5.9.3"
   }
 }

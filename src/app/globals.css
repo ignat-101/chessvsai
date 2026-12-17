@@ -1,0 +1,171 @@
+@import "tailwindcss";
+
+:root { color-scheme: dark; }
+html, body { width: 100%; height: 100%; margin: 0; overflow: hidden; background: #262522; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; -webkit-tap-highlight-color: transparent; overscroll-behavior: none; user-select: none; -webkit-user-select: none; }
+button { touch-action: manipulation; }
+.hide-scroll { scrollbar-width: none; }
+.hide-scroll::-webkit-scrollbar { display: none; }
+
+.btn-green { background: #81b64c; box-shadow: 0 4px 0 #457524; color: #fff; font-weight: 800; transition: transform 0.05s, box-shadow 0.05s; }
+.btn-green:active { transform: translateY(3px); box-shadow: 0 1px 0 #457524; }
+.btn-gray { background: #3c3a37; box-shadow: 0 4px 0 #2a2926; color: #e8e6e3; font-weight: 700; transition: transform 0.05s, box-shadow 0.05s; }
+.btn-gray:active { transform: translateY(3px); box-shadow: 0 1px 0 #2a2926; }
+
+@keyframes pop { 0% { transform: scale(0.85); opacity: 0; } 100% { transform: scale(1); opacity: 1; } }
+.pop { animation: pop 0.18s ease-out; }
+@keyframes shake { 0%, 100% { transform: translateX(0); } 20% { transform: translateX(-4px); } 40% { transform: translateX(4px); } 60% { transform: translateX(-3px); } 80% { transform: translateX(3px); } }
+.shake { animation: shake 0.35s ease-in-out; }
+
+/* Вся игра помещается в видимую область Telegram; доска получает только оставшееся место. */
+.game-shell { --safe-top: max(env(safe-area-inset-top, 0px), var(--tg-safe-top, 0px)); --safe-bottom: max(env(safe-area-inset-bottom, 0px), var(--tg-safe-bottom, 0px)); --safe-left: max(env(safe-area-inset-left, 0px), var(--tg-safe-left, 0px)); --safe-right: max(env(safe-area-inset-right, 0px), var(--tg-safe-right, 0px)); position: relative; display: flex; width: 100%; height: 100vh; height: var(--app-height, 100dvh); min-height: 0; align-items: center; justify-content: center; overflow: hidden; padding: var(--safe-top) var(--safe-right) var(--safe-bottom) var(--safe-left); box-sizing: border-box; touch-action: manipulation; }
+.game-content { --history-h: 26px; --access-h: 30px; --opponent-h: 42px; --bubble-h: 66px; --player-h: 40px; --difficulty-h: 42px; --actions-h: 44px; --game-gap: 4px; display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: var(--history-h) var(--access-h) var(--opponent-h) var(--bubble-h) minmax(0, 1fr) var(--player-h) var(--difficulty-h) var(--actions-h); grid-template-areas: "history" "access" "opponent" "bubble" "board" "player" "difficulty" "actions"; gap: var(--game-gap); width: min(100%, 520px); height: 100%; max-height: 820px; min-height: 0; padding: 4px 8px; box-sizing: border-box; }
+.move-strip { grid-area: history; min-width: 0; height: 100%; padding: 0 6px; border-radius: 6px; font-size: 11px; line-height: 1; touch-action: pan-x; }
+.access-bar { grid-area: access; display: flex; min-width: 0; min-height: 0; align-items: center; justify-content: space-between; gap: 5px; padding: 0 2px; color: #aaa7a1; font-size: 11px; font-weight: 700; }
+.access-chip { display: inline-flex; min-width: 0; align-items: center; gap: 5px; white-space: nowrap; }
+.access-dot { width: 7px; height: 7px; flex: 0 0 7px; border-radius: 50%; background: #e4a74d; box-shadow: 0 0 9px #e4a74d55; }
+.access-dot-active { background: #81b64c; box-shadow: 0 0 9px #81b64c70; }
+.access-actions { display: flex; flex: 0 0 auto; align-items: center; gap: 7px; }
+.access-link, .support-button { display: inline-flex; min-height: 28px; align-items: center; justify-content: center; gap: 3px; padding: 0 3px; border-radius: 6px; font-size: 11px; font-weight: 800; white-space: nowrap; }
+.access-link { color: #8ac85a; }
+.access-link:hover { color: #b1eb87; }
+.support-button { color: #efbf67; }
+.support-button:hover { color: #ffe09d; }
+.support-short { display: none; }
+.access-link:focus-visible, .complaint-button:focus-visible, .support-button:focus-visible, .difficulty-option:focus-visible, .game-actions button:focus-visible, .modal-card button:focus-visible, [data-square]:focus-visible { outline: 2px solid #f4c268; outline-offset: 2px; }
+
+.opponent-row, .player-row { display: flex; min-width: 0; min-height: 0; align-items: center; gap: 8px; }
+.opponent-row { grid-area: opponent; }
+.player-row { grid-area: player; }
+.avatar { display: grid; width: 34px; height: 34px; flex: 0 0 34px; place-items: center; border-radius: 8px; font-size: 19px; font-weight: 800; line-height: 1; }
+.bot-avatar { background: #81b64c; }
+.player-avatar { background: #5d5b58; color: #fff; }
+.player-details { min-width: 0; flex: 1; }
+.player-name { display: flex; min-width: 0; align-items: center; gap: 5px; color: #f5f2ec; font-size: 13px; font-weight: 800; line-height: 1.15; white-space: nowrap; }
+.level-badge { padding: 2px 4px; border-radius: 4px; background: #3c3a37; color: #a09d99; font-size: 10px; font-weight: 700; }
+.captured-pieces { min-width: 0; height: 16px !important; overflow: hidden; }
+.captured-pieces img { width: 16px; height: 16px; }
+.complaint-button { display: inline-flex; min-height: 32px; flex: 0 0 auto; align-items: center; justify-content: center; gap: 4px; padding: 0 7px; border: 1px solid #6a4635; border-radius: 7px; background: #3b2e26; color: #ffad83; font-size: 10px; font-weight: 800; white-space: nowrap; }
+.complaint-button:hover { border-color: #b8744e; color: #ffd0b7; }
+.complaint-button:disabled { border-color: #4a4038; color: #77736e; cursor: not-allowed; }
+.complaint-short { display: none; }
+.turn-badge { flex: 0 0 auto; padding: 4px 6px; border-radius: 5px; background: #3c3a37; color: #c3c2c1; font-size: 10px; font-weight: 800; white-space: nowrap; }
+
+.bot-bubble { grid-area: bubble; min-width: 0; min-height: 0; height: 100%; overflow: auto; padding: 7px 9px; border-radius: 9px; background: #3c3a37; color: #e8e6e3; font-size: 13px; line-height: 1.25; overflow-wrap: anywhere; scrollbar-width: none; }
+.bot-bubble::-webkit-scrollbar { display: none; }
+.bubble-cheat { background: #4a2522; color: #ffd9d5; }
+.bubble-complaint { background: #493b23; color: #ffe1a0; }
+.bubble-label { display: inline; margin-right: 5px; font-size: 10px; font-weight: 800; letter-spacing: .015em; text-transform: uppercase; }
+.cheat-label { color: #ff7b6e; }
+.complaint-label { color: #ffc76b; }
+.board-area { grid-area: board; display: grid; min-width: 0; min-height: 0; place-items: center; }
+.chess-board { width: min(100%, 360px); max-width: 100%; max-height: 100%; aspect-ratio: 1; container-type: inline-size; }
+
+.difficulty { grid-area: difficulty; display: grid; min-width: 0; min-height: 0; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4px; }
+.difficulty-option { display: flex; min-width: 0; height: 100%; align-items: center; justify-content: center; gap: 4px; padding: 0 2px; border-radius: 7px; background: #3c3a37; color: #c3c2c1; font-size: 11px; font-weight: 800; white-space: nowrap; }
+.difficulty-option > span:first-child { font-size: 15px; line-height: 1; }
+.difficulty-option:hover { background: #4a4742; }
+.difficulty-active, .difficulty-active:hover { background: #81b64c; color: #fff; }
+.game-actions { grid-area: actions; display: grid; min-width: 0; min-height: 0; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.game-actions button { min-width: 0; height: 100%; padding: 0 6px; border-radius: 8px; font-size: 13px; white-space: nowrap; }
+.inline-notice { position: absolute; z-index: 30; bottom: calc(var(--safe-bottom) + 8px); left: 50%; width: max-content; max-width: min(92%, 420px); transform: translateX(-50%); padding: 8px 10px; border: 1px solid #76582d; border-radius: 8px; background: #332b20; color: #f3c77c; font-size: 12px; line-height: 1.35; text-align: center; box-shadow: 0 6px 24px #0006; }
+.inline-notice button { color: #a8d879; font-weight: 800; text-decoration: underline; }
+
+.board-gate { display: grid; justify-items: center; gap: 7px; width: min(100%, 240px); padding: 15px; border-radius: 13px; background: #262522; color: #eeeae3; text-align: center; box-shadow: 0 12px 35px #0008; }
+.board-gate > span { font-size: 25px; line-height: 1; }
+.board-gate strong { font-size: 15px; }
+.board-gate p { color: #aaa7a1; font-size: 12px; }
+
+/* Модалки тоже ограничены видимой областью Telegram, а не высотой всего телефона. */
+.modal-backdrop { position: fixed; z-index: 50; top: 0; left: 0; display: grid; width: 100%; height: var(--app-height, 100dvh); place-items: center; overflow: hidden; padding: calc(var(--safe-top) + 12px) calc(var(--safe-right) + 12px) calc(var(--safe-bottom) + 12px) calc(var(--safe-left) + 12px); background: #141310b8; backdrop-filter: blur(4px); box-sizing: border-box; touch-action: pan-y; }
+.modal-card { position: relative; width: min(100%, 360px); max-height: calc(var(--app-height, 100dvh) - var(--safe-top) - var(--safe-bottom) - 24px); overflow-y: auto; padding: 24px 22px 17px; border: 1px solid #484039; border-radius: 20px; background: #292723; color: #f5f1e9; text-align: center; box-shadow: 0 24px 75px #0009; animation: pop 0.2s ease-out; scrollbar-width: thin; }
+.modal-card button { cursor: pointer; }
+.modal-card button:disabled { cursor: wait; opacity: .6; }
+.modal-close { position: absolute; top: 7px; right: 8px; display: grid; width: 36px; height: 36px; place-items: center; border-radius: 50%; color: #a8a39b; font-size: 24px; line-height: 1; }
+.modal-close:hover { background: #403b34; color: white; }
+.modal-kicker { display: flex; align-items: center; justify-content: center; gap: 6px; margin-bottom: 15px; color: #b2a99a; font-size: 9px; font-weight: 800; letter-spacing: .11em; }
+.modal-kicker > span { color: #f1bd62; }
+.modal-icon { display: grid; width: 48px; height: 48px; place-items: center; margin: 0 auto 11px; border-radius: 15px; background: #2d7898; color: #fff; box-shadow: 0 0 28px #2d789855; transform: rotate(-7deg); }
+.modal-icon svg { width: 23px; height: 23px; transform: rotate(7deg); }
+.modal-card h2 { margin: 0 0 9px; color: #fff; font-size: 23px; font-weight: 850; line-height: 1.12; letter-spacing: -.025em; }
+.modal-copy { margin: 0 0 15px; color: #bcb6ac; font-size: 13px; line-height: 1.45; }
+.channel-card { display: flex; align-items: center; gap: 9px; margin: 0 0 13px; padding: 8px 9px; border: 1px solid #494139; border-radius: 11px; background: #332e28; text-align: left; }
+.channel-avatar { display: grid; width: 33px; height: 33px; flex: 0 0 33px; place-items: center; border-radius: 9px; background: #2d7898; color: #fff; }
+.channel-avatar svg { width: 15px; height: 15px; }
+.channel-card strong, .channel-card small { display: block; }
+.channel-card strong { color: #f0ebe3; font-size: 11px; }
+.channel-card small { margin-top: 2px; color: #a9a095; font-size: 10px; }
+.channel-arrow { margin-left: auto; color: #f1bd62; font-size: 17px; }
+.modal-primary, .modal-secondary { display: flex; width: 100%; min-height: 44px; align-items: center; justify-content: center; gap: 6px; margin-top: 8px; padding: 7px 10px; border-radius: 9px; font-size: 13px; font-weight: 800; }
+.modal-primary { background: #81b64c; color: #fff; box-shadow: 0 3px 0 #4e792e; }
+.modal-primary:hover { background: #90c65a; }
+.modal-primary svg { width: 15px; height: 15px; }
+.modal-secondary { border: 1px solid #635442; background: transparent; color: #f2c46e; }
+.modal-secondary:hover { background: #40372a; }
+.modal-status { min-height: 16px; margin: 12px 0 0; color: #d8ad68; font-size: 11px; line-height: 1.4; }
+.modal-dismiss { margin-top: 9px; padding: 3px 6px; color: #a29a8f; font-size: 11px; }
+.modal-dismiss:hover { color: #fff; }
+.donation-card h2 { margin-top: 3px; }
+.donation-options { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
+.donation-options button { display: grid; min-width: 0; align-content: start; justify-items: center; gap: 4px; padding: 9px 3px 7px; border: 1px solid #574a35; border-radius: 9px; background: #342e25; color: #f3c674; }
+.donation-options button:hover { border-color: #e3ac52; background: #443827; }
+.donation-emoji { font-size: 18px; line-height: 1; }
+.donation-options strong { color: #f3eee5; font-size: 10px; white-space: nowrap; }
+.donation-options button > span:not(.donation-emoji) { font-size: 11px; font-weight: 800; white-space: nowrap; }
+.donation-options small { color: #b2a28d; font-size: 8px; line-height: 1.25; }
+
+@media (max-width: 360px) { .support-full, .complaint-full { display: none; } .support-short, .complaint-short { display: inline; } .access-actions { gap: 4px; } .access-chip { font-size: 10px; } .player-name { font-size: 12px; } .level-badge { font-size: 9px; } }
+@media (max-height: 700px) { .game-content { --history-h: 22px; --access-h: 28px; --opponent-h: 34px; --bubble-h: 60px; --player-h: 32px; --difficulty-h: 36px; --actions-h: 40px; --game-gap: 2px; } .avatar { width: 29px; height: 29px; flex-basis: 29px; font-size: 17px; } .captured-pieces { height: 13px !important; } .captured-pieces img { width: 13px; height: 13px; } .bot-bubble { padding: 6px 8px; font-size: 12px; } .bubble-label { font-size: 9px; } .complaint-button { min-height: 28px; } .difficulty-option { font-size: 10px; } .difficulty-option > span:first-child { font-size: 14px; } .game-actions button { font-size: 12px; } }
+@media (max-height: 540px) and (orientation: portrait) { .game-content { --history-h: 16px; --access-h: 24px; --opponent-h: 28px; --bubble-h: 52px; --player-h: 26px; --difficulty-h: 30px; --actions-h: 37px; --game-gap: 1px; } .move-strip { font-size: 10px; } .bot-bubble { padding: 4px 7px; font-size: 11px; line-height: 1.2; } .avatar { width: 26px; height: 26px; flex-basis: 26px; font-size: 15px; } .player-name { font-size: 11px; } .level-badge { font-size: 8px; } .complaint-button { min-height: 26px; padding: 0 5px; } }
+@media (orientation: landscape) and (max-height: 600px) and (min-width: 480px) { .game-content { width: min(100%, 900px); max-height: none; grid-template-columns: minmax(0, 1fr) clamp(180px, 34vw, 280px); grid-template-rows: 22px 28px 36px 88px minmax(0, 1fr) 34px 36px 40px; grid-template-areas: "history history" "board access" "board opponent" "board bubble" "board ." "board player" "board difficulty" "board actions"; column-gap: 10px; row-gap: 2px; } .access-chip { font-size: 10px; } .access-actions { gap: 3px; } .access-link, .support-button { font-size: 10px; } .support-full, .complaint-full { display: none; } .support-short, .complaint-short { display: inline; } .complaint-button { padding: 0 5px; } .player-name { font-size: 11px; } .level-badge { font-size: 8px; } .difficulty-option { gap: 2px; font-size: 9px; } .difficulty-option > span:first-child { font-size: 13px; } .game-actions button { font-size: 11px; } }
+@media (max-height: 500px) { .modal-card { width: min(100%, 420px); padding: 16px; } .modal-kicker { margin-bottom: 8px; } .modal-icon { width: 36px; height: 36px; margin-bottom: 8px; } .modal-icon svg { width: 18px; height: 18px; } .modal-card h2 { font-size: 20px; } .modal-copy { margin-bottom: 10px; font-size: 12px; } .channel-card { margin-bottom: 8px; } .modal-primary, .modal-secondary { min-height: 38px; } }
+@container (max-width: 300px) { .board-gate { gap: 4px; padding: 10px; } .board-gate > span { font-size: 20px; } .board-gate strong { font-size: 13px; } .board-gate p { font-size: 10px; } }
+@media (prefers-reduced-motion: reduce) { .modal-card, .pop, .shake { animation: none; } }
+@container (max-width: 300px) { .board-overlay { padding: 8px; } .game-over-title { padding: 9px 8px; font-size: 15px; } .game-over-body { padding: 8px; } .game-over-reason { margin-bottom: 7px; font-size: 11px; } .game-over-button { padding-top: 8px; padding-bottom: 8px; font-size: 12px; } .game-over-note { margin-top: 7px; font-size: 10px; } }
+/* Те же режимы включаются по высоте, которую сообщает Telegram, а не только по innerHeight браузера. */
+.game-shell[data-compact="true"] .game-content { --history-h: 22px; --access-h: 28px; --opponent-h: 34px; --bubble-h: 60px; --player-h: 32px; --difficulty-h: 36px; --actions-h: 40px; --game-gap: 2px; }
+.game-shell[data-compact="true"] .avatar { width: 29px; height: 29px; flex-basis: 29px; font-size: 17px; }
+.game-shell[data-compact="true"] .captured-pieces { height: 13px !important; }
+.game-shell[data-compact="true"] .captured-pieces img { width: 13px; height: 13px; }
+.game-shell[data-compact="true"] .bot-bubble { padding: 6px 8px; font-size: 12px; }
+.game-shell[data-compact="true"] .bubble-label { font-size: 9px; }
+.game-shell[data-compact="true"] .complaint-button { min-height: 28px; }
+.game-shell[data-compact="true"] .difficulty-option { font-size: 10px; }
+.game-shell[data-compact="true"] .difficulty-option > span:first-child { font-size: 14px; }
+.game-shell[data-compact="true"] .game-actions button { font-size: 12px; }
+.game-shell[data-tiny="true"]:not([data-landscape="true"]) .game-content { --history-h: 16px; --access-h: 24px; --opponent-h: 28px; --bubble-h: 52px; --player-h: 26px; --difficulty-h: 30px; --actions-h: 37px; --game-gap: 1px; }
+.game-shell[data-tiny="true"]:not([data-landscape="true"]) .move-strip { font-size: 10px; }
+.game-shell[data-tiny="true"]:not([data-landscape="true"]) .bot-bubble { padding: 4px 7px; font-size: 11px; line-height: 1.2; }
+.game-shell[data-tiny="true"]:not([data-landscape="true"]) .avatar { width: 26px; height: 26px; flex-basis: 26px; font-size: 15px; }
+.game-shell[data-tiny="true"]:not([data-landscape="true"]) .player-name { font-size: 11px; }
+.game-shell[data-tiny="true"]:not([data-landscape="true"]) .level-badge { font-size: 8px; }
+.game-shell[data-tiny="true"]:not([data-landscape="true"]) .complaint-button { min-height: 26px; padding: 0 5px; }
+.game-shell[data-landscape="true"] .game-content { width: min(100%, 900px); max-height: none; grid-template-columns: minmax(0, 1fr) clamp(180px, 34vw, 280px); grid-template-rows: 22px 28px 36px 88px minmax(0, 1fr) 34px 36px 40px; grid-template-areas: "history history" "board access" "board opponent" "board bubble" "board ." "board player" "board difficulty" "board actions"; column-gap: 10px; row-gap: 2px; }
+.game-shell[data-landscape="true"] .access-chip { font-size: 10px; }
+.game-shell[data-landscape="true"] .access-actions { gap: 3px; }
+.game-shell[data-landscape="true"] .access-link, .game-shell[data-landscape="true"] .support-button { font-size: 10px; }
+.game-shell[data-landscape="true"] .support-full, .game-shell[data-landscape="true"] .complaint-full { display: none; }
+.game-shell[data-landscape="true"] .support-short, .game-shell[data-landscape="true"] .complaint-short { display: inline; }
+.game-shell[data-landscape="true"] .complaint-button { padding: 0 5px; }
+.game-shell[data-landscape="true"] .player-name { font-size: 11px; }
+.game-shell[data-landscape="true"] .level-badge { font-size: 8px; }
+.game-shell[data-landscape="true"] .difficulty-option { gap: 2px; font-size: 9px; }
+.game-shell[data-landscape="true"] .difficulty-option > span:first-child { font-size: 13px; }
+.game-shell[data-landscape="true"] .game-actions button { font-size: 11px; }
+.game-shell[data-tiny="true"] .modal-card { width: min(100%, 420px); padding: 16px; }
+.game-shell[data-tiny="true"] .modal-kicker { margin-bottom: 8px; }
+.game-shell[data-tiny="true"] .modal-icon { width: 36px; height: 36px; margin-bottom: 8px; }
+.game-shell[data-tiny="true"] .modal-icon svg { width: 18px; height: 18px; }
+.game-shell[data-tiny="true"] .modal-card h2 { font-size: 20px; }
+.game-shell[data-tiny="true"] .modal-copy { margin-bottom: 10px; font-size: 12px; }
+.game-shell[data-tiny="true"] .channel-card { margin-bottom: 8px; }
+.game-shell[data-tiny="true"] .modal-primary, .game-shell[data-tiny="true"] .modal-secondary { min-height: 38px; }
+.access-short { display: none; }
+.bot-avatar svg { width: 22px; height: 22px; }
+@media (orientation: landscape) and (max-height: 600px) and (min-width: 480px) { .access-full { display: none; } .access-short { display: inline; } .access-actions { gap: 6px; } .difficulty-option { flex-direction: column; gap: 1px; font-size: 8px; line-height: 1; } .difficulty-option > span:first-child { font-size: 13px; } }
+.game-shell[data-landscape="true"] .access-full { display: none; }
+.game-shell[data-landscape="true"] .access-short { display: inline; }
+.game-shell[data-landscape="true"] .access-actions { gap: 6px; }
+.game-shell[data-landscape="true"] .difficulty-option { flex-direction: column; gap: 1px; font-size: 8px; line-height: 1; }
+.game-shell[data-landscape="true"] .difficulty-option > span:first-child { font-size: 13px; }
+.cheat-label-short { display: none; }
+@media (orientation: landscape) and (max-height: 600px) and (max-width: 560px) { .complaint-label-detail, .cheat-label-full { display: none; } .cheat-label-short { display: inline; } .bot-bubble { font-size: 11px; line-height: 1.2; } .bubble-label { font-size: 8px; } }
