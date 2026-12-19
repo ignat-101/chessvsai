@@ -8,6 +8,7 @@ const equal = (left, right) => JSON.stringify(left) === JSON.stringify(right);
 
 export const kv = {
   async get(key) { return data.has(key) ? clone(data.get(key)) : null; },
+  async entries({ prefix = '', limit = 100, cursor } = {}) { const items = [...data.entries()].filter(([key]) => key.startsWith(prefix)).sort(([a], [b]) => a.localeCompare(b)); const start = cursor ? Number(cursor) : 0; const page = items.slice(start, start + limit); return { entries: clone(page), cursor: start + limit < items.length ? String(start + limit) : null }; },
   async set(key, value) { data.set(key, clone(value)); return true; },
   async add(key, value) { if (data.has(key)) return false; data.set(key, clone(value)); return true; },
   async compareAndSwap(key, expected, value) {
