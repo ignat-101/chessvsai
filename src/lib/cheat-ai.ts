@@ -8,6 +8,7 @@ import {
   ORTH_DIRS,
   KNIGHT_JUMPS,
   inCheck,
+  hasLegalMove,
   isAttacked,
   kingIndex,
   legalTargets,
@@ -160,6 +161,8 @@ const doubleMove: Cheat = (board, _moveNo, previous) => {
   const m1 = honestMove(board);
   if (!m1) return null;
   const nb = applyMove(board, m1.from, m1.to).board;
+  // A double move cannot continue once the first move ended the game.
+  if (!hasLegalMove(nb, "w")) return null;
   const m2 = honestMove(nb);
   if (!m2) return null;
   return {
@@ -220,18 +223,6 @@ const deleteWhite: Cheat = (board, _moveNo, previous) => {
   };
 };
 
-const grabKing: Cheat = (board, _moveNo, previous) => {
-  const wk = kingIndex(board, "w");
-  const mine = indices(board, "b");
-  if (wk < 0 || !mine.length) return null;
-  return {
-    actions: [{ kind: "move", from: pick(mine), to: wk }],
-    cheat: "Взятие короля",
-    cheatCode: "king",
-    message: cheatLine("king", {}, previous),
-  };
-};
-
 const CHEATS: { fn: Cheat; w: (moveNo: number, level: number) => number }[] = [
   { fn: teleportCapture, w: () => 3 },
   { fn: throughPieces, w: () => 3 },
@@ -240,7 +231,6 @@ const CHEATS: { fn: Cheat; w: (moveNo: number, level: number) => number }[] = [
   { fn: promoteInPlace, w: () => 1.5 },
   { fn: spawnQueen, w: () => 2 },
   { fn: deleteWhite, w: () => 2 },
-  { fn: grabKing, w: (n, l) => (n >= 5 ? (l >= 3 ? 3 : 1.2) : 0) },
 ];
 
 function tryCheats(board: Board, moveNo: number, level: number, previous?: string): AiResult | null {
@@ -265,7 +255,7 @@ export function computeAiMove(board: Board, level: number, moveNo: number, previ
   const lvl = Math.max(0, Math.min(3, Math.floor(Number.isFinite(level) ? level : 2)));
   const honest = honestMove(board);
 
-  if (!honest && lvl === 0) {
+  if (!honest) {
     const mate = inCheck(board, "b");
     return {
       actions: [],

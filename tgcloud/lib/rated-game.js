@@ -6,7 +6,7 @@ import { updateProfile } from './profiles.js';
 const FIG = { K: '♔', Q: '♕', R: '♖', B: '♗', N: '♘', P: '' };
 export function newRatedGame() { return { board: initialBoard(), castle: { K: true, Q: true }, moves: [], lost: { w: [], b: [] }, last: null, lastCheat: false, status: 'playing', reason: '', lastAi: null, complaints: 0 }; }
 function doMove(g, from, to, cheat) {
-  const p = g.board[from]; if (!p) return g;
+  const p = g.board[from]; if (!p || g.board[to]?.t === 'K') throw new EndpointError('Короля брать нельзя.', { code: 'INVALID_MOVE' });
   const res = applyMove(g.board, from, to, g.castle);
   const san = res.castled ? (to === 62 ? 'O-O' : 'O-O-O') : `${p.t === 'P' ? (res.captured ? 'abcdefgh'[from % 8] : '') : FIG[p.t]}${res.captured ? 'x' : ''}${sq(to)}${res.promoted ? '=♕' : ''}`;
   const lost = { ...g.lost }; if (res.captured) lost[res.captured.c] = [...lost[res.captured.c], res.captured];
@@ -15,6 +15,7 @@ function doMove(g, from, to, cheat) {
 function doAction(g, action, cheat) {
   if (action.kind === 'move') return doMove(g, action.from, action.to, cheat);
   const board = g.board.slice(), old = board[action.at], lost = { ...g.lost };
+  if (old?.t === 'K') throw new EndpointError('Короля брать нельзя.', { code: 'INVALID_MOVE' });
   if (old) lost[old.c] = [...lost[old.c], old];
   if (action.kind === 'spawn') {
     board[action.at] = { c: 'b', t: action.piece, id: Math.max(1000, ...board.filter(Boolean).map((p) => p.id)) + 1 };
@@ -24,8 +25,7 @@ function doAction(g, action, cheat) {
   return { ...g, board, lost, last: { from: action.at, to: action.at }, lastCheat: true, moves: [...g.moves, { san: `${old ? FIG[old.t] : ''}${sq(action.at)}✕`, side: 'b', cheat }] };
 }
 function judge(g) {
-  if (kingIndex(g.board, 'w') < 0) return { ...g, status: 'lost', reason: 'Ваш король захвачен' };
-  if (kingIndex(g.board, 'b') < 0) return { ...g, status: 'won', reason: 'Король соперника исчез' };
+  if (kingIndex(g.board, 'w') < 0 || kingIndex(g.board, 'b') < 0) throw new EndpointError('Некорректная позиция. Начните новую партию.', { code: 'INVALID_BOARD' });
   if (!hasLegalMove(g.board, 'w', g.castle)) return inCheck(g.board, 'w') ? { ...g, status: 'lost', reason: 'Мат' } : { ...g, status: 'draw', reason: 'Пат' };
   if (g.moves.length >= 200) return { ...g, status: 'draw', reason: 'Лимит ходов' };
   return g;
@@ -58,9 +58,10 @@ export async function moveRated(userId, gameId, revision, from, to, level, previ
     if (!match || match.gameId !== gameId) throw new EndpointError('Партия не найдена.', { code: 'GAME_NOT_FOUND' });
     if (match.revision !== revision) throw new EndpointError('Позиция изменилась. Обновите партию.', { code: 'STALE_GAME' });
     const game = match.game;
+    if (kingIndex(game.board, 'w') < 0 || kingIndex(game.board, 'b') < 0) throw new EndpointError('Некорректная позиция. Начните новую партию.', { code: 'INVALID_BOARD' });
     if (game.status !== 'playing' || game.board[from]?.c !== 'w' || !legalTargets(game.board, from, game.castle).includes(to)) throw new EndpointError('Недопустимый ход.', { code: 'INVALID_MOVE' });
     let next = doMove(game, from, to); let bubble = null;
-    if (kingIndex(next.board, 'b') < 0) next = { ...next, status: 'won', reason: 'Вы взяли короля' };
+    if (!hasLegalMove(next.board, 'b')) next = inCheck(next.board, 'b') ? { ...next, status: 'won', reason: 'Мат боту' } : { ...next, status: 'draw', reason: 'Пат' };
     else {
       const ai = computeAiMove(next.board, level, next.moves.length, typeof previous === 'string' ? previous.slice(0, 300) : '');
       bubble = { text: ai.message, ...(ai.cheat ? { cheat: ai.cheat } : {}), ...(ai.cheatCode ? { cheatCode: ai.cheatCode } : {}) };

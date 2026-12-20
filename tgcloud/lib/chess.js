@@ -126,14 +126,15 @@ export function inCheck(board, color) {
         return false;
     return isAttacked(board, k, color === "w" ? "b" : "w");
 }
-/** Применяет ход без каких-либо проверок (бот может ходить куда угодно). */
+/** Применяет ход без проверки геометрии, но королей брать запрещено. */
 export function applyMove(board, from, to, castle = { K: false, Q: false }) {
     const nb = board.slice();
     const p = nb[from];
     const captured = nb[to];
     let castled = false;
     let promoted = false;
-    if (!p)
+    // King squares remain attackable for check detection, but can never be captured.
+    if (!p || captured?.t === "K")
         return { board: nb, captured: null, castle, castled, promoted };
     nb[from] = null;
     let placed = p;
@@ -168,7 +169,7 @@ export function legalTargets(board, i, castle) {
     const p = board[i];
     if (!p)
         return [];
-    const res = pseudoTargets(board, i).filter((t) => !inCheck(applyMove(board, i, t).board, p.c));
+    const res = pseudoTargets(board, i).filter((t) => board[t]?.t !== "K" && !inCheck(applyMove(board, i, t).board, p.c));
     if (p.t === "K" && p.c === "w" && i === 60 && castle && !inCheck(board, "w")) {
         const wr = (n) => board[n]?.t === "R" && board[n]?.c === "w";
         if (castle.K && wr(63) && !board[61] && !board[62] &&

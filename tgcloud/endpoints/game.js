@@ -2,6 +2,7 @@ import { kv, EndpointError } from 'sdk';
 import { accessState, reserveGame } from '../lib/access.js';
 import { cheatLine, complaintLine, greetingLine } from '../lib/dialogue.js';
 import { CHANNEL_URL, createGameId, validGameId } from '../lib/monetization.js';
+import { applyMove, hasLegalMove, inCheck, legalTargets } from '../lib/chess.js';
 
 function initialBoard() {
   return [
@@ -25,10 +26,14 @@ function randomMove(board, previous = '') {
   }
   if (!black.length) return { move: null, board, captured: null, message: 'У меня больше нет фигур. Даже я не могу ходить воздухом.' };
 
-  // Хаос: любая чёрная фигура может оказаться на любой клетке, даже занятой.
+  // Bot can teleport, but neither king may be captured.
   const from = black[Math.floor(Math.random() * black.length)];
-  let to = { x: Math.floor(Math.random() * 8), y: Math.floor(Math.random() * 8) };
-  if (to.x === from.x && to.y === from.y) to = { x: (from.x + 3) % 8, y: (from.y + 2) % 8 };
+  const targets = [];
+  for (let y = 0; y < 8; y++) for (let x = 0; x < 8; x++) {
+    if ((x !== from.x || y !== from.y) && board[y][x]?.toLowerCase() !== 'k') targets.push({ x, y });
+  }
+  if (!targets.length) return { move: null, board, captured: null, message: 'Ходов больше нет.' };
+  const to = targets[Math.floor(Math.random() * targets.length)];
   const captured = board[to.y][to.x];
   const piece = board[from.y][from.x];
   board[to.y][to.x] = piece;
@@ -39,8 +44,20 @@ function randomMove(board, previous = '') {
   };
 }
 
+function toEngine(board) {
+  return board.flat().map((piece, id) => piece ? { c: piece === piece.toUpperCase() ? 'w' : 'b', t: piece.toUpperCase(), id: id + 1 } : null);
+}
+function fromEngine(board) {
+  return Array.from({ length: 8 }, (_, y) => board.slice(y * 8, y * 8 + 8).map((piece) => piece ? (piece.c === 'w' ? piece.t : piece.t.toLowerCase()) : null));
+}
+function ending(board, color, castle) {
+  const engine = toEngine(board);
+  if (hasLegalMove(engine, color, castle)) return null;
+  return inCheck(engine, color) ? (color === 'b' ? 'won' : 'lost') : 'draw';
+}
+
 function newState(gameId) {
-  return { gameId, board: initialBoard(), turn: 'white', moves: [], captured: [], message: greetingLine() };
+  return { gameId, board: initialBoard(), castle: { K: true, Q: true }, status: 'playing', turn: 'white', moves: [], captured: [], message: greetingLine() };
 }
 
 function gate(access) {
@@ -97,20 +114,27 @@ export default async function (input = {}, ctx = {}) {
     }
     const piece = state.board[from.y]?.[from.x];
     if (!piece || piece !== piece.toUpperCase()) throw new EndpointError('Ходит только белая фигура', { code: 'NOT_YOUR_PIECE' });
-    const captured = state.board[to.y][to.x];
-    if (captured && captured === captured.toUpperCase()) throw new EndpointError('Клетка занята своей фигурой', { code: 'OCCUPIED' });
-
-    state.board[to.y][to.x] = piece;
-    state.board[from.y][from.x] = null;
-    if (captured) state.captured.push(captured);
+    if (state.status && state.status !== 'playing') throw new EndpointError('Партия завершена.', { code: 'GAME_FINISHED' });
+    const engine = toEngine(state.board);
+    const castle = state.castle ?? { K: false, Q: false };
+    const fromIndex = from.y * 8 + from.x, toIndex = to.y * 8 + to.x;
+    if (!legalTargets(engine, fromIndex, castle).includes(toIndex)) throw new EndpointError('Недопустимый ход.', { code: 'INVALID_MOVE' });
+    const applied = applyMove(engine, fromIndex, toIndex, castle);
+    state.board = fromEngine(applied.board); state.castle = applied.castle;
+    if (applied.captured) state.captured.push(applied.captured.c === 'w' ? applied.captured.t : applied.captured.t.toLowerCase());
     state.moves.push({ from, to, side: 'white', piece });
-
-    const ai = randomMove(state.board, state.message);
-    if (ai.move) {
-      if (ai.captured) state.captured.push(ai.captured);
-      state.moves.push({ ...ai.move, side: 'black', piece: ai.piece, cheat: ai.cheat, cheatCode: ai.cheatCode });
+    const afterWhite = ending(state.board, 'b', state.castle);
+    if (afterWhite) {
+      state.status = afterWhite; state.message = afterWhite === 'won' ? 'Мат боту!' : 'Пат. Ничья.';
+    } else {
+      const ai = randomMove(state.board, state.message);
+      if (ai.move) {
+        if (ai.captured) state.captured.push(ai.captured);
+        state.moves.push({ ...ai.move, side: 'black', piece: ai.piece, cheat: ai.cheat, cheatCode: ai.cheatCode });
+      }
+      state.status = ending(state.board, 'w', state.castle) ?? 'playing';
+      state.message = state.status === 'lost' ? 'Мат!' : state.status === 'draw' ? 'Пат. Ничья.' : ai.message;
     }
-    state.message = ai.message;
     state.turn = 'white';
     await kv.set(key, state);
   }

@@ -1,5 +1,5 @@
 import { cheatLine, honestLine, pickLine } from "./dialogue.js";
-import { VALUE, applyMove, DIAG_DIRS, ORTH_DIRS, KNIGHT_JUMPS, inCheck, isAttacked, kingIndex, legalTargets, sq, } from "./chess.js";
+import { VALUE, applyMove, DIAG_DIRS, ORTH_DIRS, KNIGHT_JUMPS, inCheck, hasLegalMove, isAttacked, kingIndex, legalTargets, sq, } from "./chess.js";
 export const LEVEL_CHANCE = [0, 0.35, 0.65, 1];
 const NAME = {
     K: "король",
@@ -130,6 +130,9 @@ const doubleMove = (board, _moveNo, previous) => {
     if (!m1)
         return null;
     const nb = applyMove(board, m1.from, m1.to).board;
+    // A double move cannot continue once the first move ended the game.
+    if (!hasLegalMove(nb, "w"))
+        return null;
     const m2 = honestMove(nb);
     if (!m2)
         return null;
@@ -192,18 +195,6 @@ const deleteWhite = (board, _moveNo, previous) => {
         message: cheatLine("remove", { piece: name, at: sq(at) }, previous),
     };
 };
-const grabKing = (board, _moveNo, previous) => {
-    const wk = kingIndex(board, "w");
-    const mine = indices(board, "b");
-    if (wk < 0 || !mine.length)
-        return null;
-    return {
-        actions: [{ kind: "move", from: pick(mine), to: wk }],
-        cheat: "Взятие короля",
-        cheatCode: "king",
-        message: cheatLine("king", {}, previous),
-    };
-};
 const CHEATS = [
     { fn: teleportCapture, w: () => 3 },
     { fn: throughPieces, w: () => 3 },
@@ -212,7 +203,6 @@ const CHEATS = [
     { fn: promoteInPlace, w: () => 1.5 },
     { fn: spawnQueen, w: () => 2 },
     { fn: deleteWhite, w: () => 2 },
-    { fn: grabKing, w: (n, l) => (n >= 5 ? (l >= 3 ? 3 : 1.2) : 0) },
 ];
 function tryCheats(board, moveNo, level, previous) {
     const pool = CHEATS.map((c) => ({ ...c, weight: c.w(moveNo, level) })).filter((c) => c.weight > 0);
@@ -236,7 +226,7 @@ function tryCheats(board, moveNo, level, previous) {
 export function computeAiMove(board, level, moveNo, previous = "") {
     const lvl = Math.max(0, Math.min(3, Math.floor(Number.isFinite(level) ? level : 2)));
     const honest = honestMove(board);
-    if (!honest && lvl === 0) {
+    if (!honest) {
         const mate = inCheck(board, "b");
         return {
             actions: [],
