@@ -10,7 +10,7 @@ export default async function (input = {}, ctx = {}) {
   try {
     const invoiceUrl = await api.createInvoiceLink({
       title: 'Поддержать ЧитБота',
-      description: 'Добровольная поддержка шахматного хаоса. Подписка на канал для продолжения нужна отдельно.',
+      description: 'Добровольная поддержка шахматного хаоса.',
       payload,
       currency: 'XTR',
       prices: [{ label: option.label, amount: option.stars }],

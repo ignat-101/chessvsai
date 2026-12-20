@@ -1,7 +1,7 @@
 import { kv, EndpointError } from 'sdk';
 import { accessState, reserveGame } from '../lib/access.js';
 import { cheatLine, complaintLine, greetingLine } from '../lib/dialogue.js';
-import { CHANNEL_URL, createGameId, validGameId } from '../lib/monetization.js';
+import { createGameId, validGameId } from '../lib/monetization.js';
 import { applyMove, hasLegalMove, inCheck, legalTargets } from '../lib/chess.js';
 
 function initialBoard() {
@@ -60,12 +60,6 @@ function newState(gameId) {
   return { gameId, board: initialBoard(), castle: { K: true, Q: true }, status: 'playing', turn: 'white', moves: [], captured: [], message: greetingLine() };
 }
 
-function gate(access) {
-  if (!access.allowed) throw new EndpointError('Первые 3 партии закончились. Подпишитесь на канал, чтобы продолжить.', {
-    code: 'SUBSCRIPTION_REQUIRED', channelUrl: CHANNEL_URL,
-  });
-}
-
 function coordinates(value) {
   return value && Number.isInteger(value.x) && Number.isInteger(value.y) && value.x >= 0 && value.x < 8 && value.y >= 0 && value.y < 8;
 }
@@ -75,13 +69,12 @@ export default async function (input = {}, ctx = {}) {
   const key = `chess:game:${userId}`;
   const action = input?.action ?? 'state';
 
-  if (action === 'access' || action === 'checkSubscription') return accessState(userId, input?.gameId, action === 'checkSubscription');
+  if (action === 'access' || action === 'checkSubscription') return accessState(userId);
 
   if (action === 'new') {
     const gameId = input?.gameId ?? createGameId();
     if (!validGameId(gameId)) throw new EndpointError('Некорректный идентификатор партии.', { code: 'INVALID_GAME_ID' });
     const access = await reserveGame(userId, gameId);
-    gate(access);
     const existing = await kv.get(key);
     if (existing?.gameId === gameId) return { ...existing, access };
     const state = newState(gameId);
@@ -94,7 +87,6 @@ export default async function (input = {}, ctx = {}) {
     const gameId = validGameId(input?.gameId) ? input.gameId : createGameId();
     if (action === 'complain') return { ...newState(gameId), message: complaintLine({ hasMove: false }) };
     const access = await reserveGame(userId, gameId);
-    if (!access.allowed) return { ...newState(gameId), access, locked: true };
     state = newState(gameId);
     await kv.set(key, state);
   }
@@ -139,6 +131,6 @@ export default async function (input = {}, ctx = {}) {
     await kv.set(key, state);
   }
 
-  if (action === 'state') return { ...state, access: await accessState(userId, state.gameId) };
+  if (action === 'state') return { ...state, access: await accessState(userId) };
   return state;
 }

@@ -6,81 +6,28 @@ register('./sdk-loader.mjs', import.meta.url);
 
 const sdk = await import('./sdk-mock.mjs');
 const accessEndpoint = (await import('../tgcloud/endpoints/access.js')).default;
+const ratedEndpoint = (await import('../tgcloud/endpoints/ratedGame.js')).default;
 const gameEndpoint = (await import('../tgcloud/endpoints/game.js')).default;
 const aiEndpoint = (await import('../tgcloud/endpoints/aiMove.js')).default;
 const donateEndpoint = (await import('../tgcloud/endpoints/donate.js')).default;
 const preCheckout = (await import('../tgcloud/handlers/pre_checkout_query.js')).default;
 const messageHandler = (await import('../tgcloud/handlers/message.js')).default;
-const { CHANNEL_CHAT_ID, CHANNEL_URL, FREE_GAMES, emptyAccess, membershipFromTelegram, parseDonationPayload, publicAccess, startAccess } = await import('../tgcloud/lib/monetization.js');
+const { emptyAccess, parseDonationPayload, publicAccess, startAccess } = await import('../tgcloud/lib/monetization.js');
 const { complaintLine, honestLine, pickLine } = await import('../tgcloud/lib/dialogue.js');
 const { initialBoard } = await import('../tgcloud/lib/chess.js');
 const { computeAiMove } = await import('../tgcloud/lib/cheat-ai.js');
 const ctx = (id) => ({ initData: { user: { id } } });
 const id = (n) => `game-test-${n}`;
 const start = (userId, gameId) => accessEndpoint({ action: 'start', gameId }, ctx(userId));
-const check = (userId, gameId) => accessEndpoint({ action: 'check', gameId }, ctx(userId));
 
 function reset() { sdk.reset(); }
 
 const boardCells = () => initialBoard().map((piece) => piece ? piece.c + piece.t : '');
 
-test('three games are free, repeated IDs are idempotent, and a fourth start is gated', async () => {
-  reset();
-  assert.equal(FREE_GAMES, 3);
-  assert.equal((await start(101, id(1))).gamesStarted, 1);
-  assert.equal((await start(101, id(2))).gamesStarted, 2);
-  const third = await start(101, id(3));
-  assert.equal(third.gamesStarted, 3); assert.equal(third.allowed, true); assert.equal(third.remaining, 0);
-  const retry = await start(101, id(3));
-  assert.equal(retry.gamesStarted, 3); assert.equal(retry.allowed, true); assert.equal(retry.locked, true);
-  const fourth = await start(101, id(4));
-  assert.equal(fourth.gamesStarted, 3); assert.equal(fourth.allowed, false); assert.equal(fourth.locked, true);
-  assert.equal(fourth.channelUrl, CHANNEL_URL);
-  assert.deepEqual(sdk.calls.filter((call) => call.method === 'getChatMember').at(-1).params, { chat_id: CHANNEL_CHAT_ID, user_id: 101 });
-});
-
-test('membership is checked against Telegram and existing games remain playable after leaving', async () => {
-  reset();
-  for (let n = 1; n <= 3; n++) await start(102, id(n));
-  assert.equal((await check(102, id(3))).subscribed, false);
-  sdk.setMember('member');
-  assert.equal((await check(102, id(3))).subscribed, true);
-  const fourth = await start(102, id(4));
-  assert.equal(fourth.allowed, true); assert.equal(fourth.gamesStarted, 4); assert.equal(fourth.subscribed, true);
-  sdk.setMember('left');
-  const existing = await start(102, id(4));
-  assert.equal(existing.allowed, true); assert.equal(existing.locked, true);
-  assert.equal((await start(102, id(5))).allowed, false);
-});
-
-test('Telegram failures fail closed and do not count another game', async () => {
-  reset();
-  for (let n = 1; n <= 3; n++) await start(103, id(n));
-  sdk.setMembershipError(new Error('bot is not an administrator'));
-  const denied = await start(103, id(4));
-  assert.equal(denied.allowed, false); assert.equal(denied.gamesStarted, 3); assert.equal(denied.membership.status, 'error');
-  assert.equal((await start(103, id(3))).allowed, true);
-});
-
-test('concurrent starts are counted once and cannot exceed the free limit', async () => {
-  reset();
-  const results = await Promise.all(Array.from({ length: 8 }, (_, i) => start(104, id(i + 1))));
-  assert.equal(results.filter((result) => result.allowed).length, 3);
-  assert.equal((await accessEndpoint({ action: 'state' }, ctx(104))).gamesStarted, 3);
-});
-
 test('access endpoint requires verified Telegram identity and validates game IDs', async () => {
   reset();
   await assert.rejects(accessEndpoint({ action: 'start', gameId: id(1) }, {}), (error) => error.parameters.code === 'TELEGRAM_REQUIRED');
   await assert.rejects(start(105, 'bad'), (error) => error.parameters.code === 'INVALID_GAME_ID');
-});
-
-test('membership statuses only accept actual members', () => {
-  for (const status of ['creator', 'administrator', 'member']) assert.equal(membershipFromTelegram({ status }).status, 'subscribed');
-  assert.equal(membershipFromTelegram({ status: 'restricted', is_member: true }).status, 'subscribed');
-  for (const status of ['left', 'kicked']) assert.equal(membershipFromTelegram({ status }).status, 'not_subscribed');
-  assert.equal(membershipFromTelegram({ status: 'restricted', is_member: false }).status, 'not_subscribed');
-  assert.equal(membershipFromTelegram({ status: 'unexpected' }).status, 'unknown');
 });
 
 test('complaints are sarcastic and never mutate the board, moves, or captures', async () => {
@@ -95,15 +42,6 @@ test('complaints are sarcastic and never mutate the board, moves, or captures', 
   assert.notEqual(second.message, first.message);
   assert.equal(JSON.stringify({ board: second.board, moves: second.moves, captured: second.captured }), snapshot);
   assert.equal(JSON.stringify({ board: (await sdk.kv.get('chess:game:201')).board, moves: moved.moves, captured: moved.captured }), snapshot);
-});
-
-test('legacy game endpoint also gates the fourth new game', async () => {
-  reset();
-  for (let n = 1; n <= 3; n++) await gameEndpoint({ action: 'new', gameId: id(n) }, ctx(202));
-  await assert.rejects(gameEndpoint({ action: 'new', gameId: id(4) }, ctx(202)), (error) => error.parameters.code === 'SUBSCRIPTION_REQUIRED');
-  sdk.setMember('administrator');
-  const allowed = await gameEndpoint({ action: 'new', gameId: id(4) }, ctx(202));
-  assert.equal(allowed.access.allowed, true); assert.equal(allowed.access.gamesStarted, 4);
 });
 
 test('dialogue has variety and avoids the previous line', () => {
@@ -151,7 +89,7 @@ test('Stars invoices use fixed options and pre-checkout validates user, currency
   await assert.rejects(donateEndpoint({ optionId: 'coffee' }, {}), (error) => error.parameters.code === 'TELEGRAM_REQUIRED');
 });
 
-test('successful Stars payments are recorded once and do not grant subscription', async () => {
+test('successful Stars payments are recorded once', async () => {
   reset();
   await donateEndpoint({ optionId: 'snack' }, ctx(302));
   const payload = sdk.calls.find((call) => call.method === 'createInvoiceLink').params.payload;
@@ -159,54 +97,51 @@ test('successful Stars payments are recorded once and do not grant subscription'
   await messageHandler(message); await messageHandler(message);
   assert.equal(sdk.calls.filter((call) => call.method === 'sendMessage').length, 1);
   assert.equal((await sdk.kv.get('chess:donation:charge-123')).stars, 100);
-  assert.equal((await accessEndpoint({ action: 'state' }, ctx(302))).subscribed, false);
 });
 
-test('pure access model keeps free starts and public flags consistent', () => {
+
+test('unlimited starts are idempotent and never query Telegram membership', async () => {
+  reset(); sdk.setMembershipError(new Error('must not be called'));
+  for (let n = 1; n <= 8; n++) assert.equal((await start(101, id(n))).allowed, true);
+  const again = await start(101, id(8));
+  assert.equal(again.gamesStarted, 8); assert.equal(again.locked, false);
+  assert.equal(sdk.calls.filter(c => c.method === 'getChatMember').length, 0);
+});
+
+test('legacy clients and existing locked accounts can start without membership', async () => {
+  reset(); await sdk.kv.set('chess:access:102', { gamesStarted: 3, gameId: id(3), startedIds: [id(1), id(2), id(3)] });
+  sdk.setMembershipError(new Error('membership unavailable'));
+  assert.equal((await accessEndpoint({ action: 'check' }, ctx(102))).locked, false);
+  const result = await accessEndpoint({ action: 'checkAndStart', gameId: id(4) }, ctx(102));
+  assert.equal(result.allowed, true); assert.equal(result.gamesStarted, 4);
+  assert.equal((await gameEndpoint({ action:'new', gameId:id(5) }, ctx(102))).access.allowed, true);
+  assert.equal(sdk.calls.filter(c => c.method === 'getChatMember').length, 0);
+});
+
+test('concurrent game reservations are counted once without a free-game limit', async () => {
+  reset();
+  const results = await Promise.all(Array.from({ length: 8 }, (_, i) => start(104, id(i + 1))));
+  assert.ok(results.every(result => result.allowed));
+  assert.equal((await accessEndpoint({ action:'state' }, ctx(104))).gamesStarted, 8);
+  const duplicates = await Promise.all(Array.from({ length: 5 }, () => start(104, id(9))));
+  assert.ok(duplicates.every(result => result.allowed));
+  assert.equal((await accessEndpoint({ action:'state' }, ctx(104))).gamesStarted, 9);
+});
+
+test('local access records permit unlimited games', () => {
   let record = emptyAccess();
-  for (let n = 1; n <= 3; n++) record = startAccess(record, id(n)).access;
-  assert.equal(publicAccess(record, { status: 'unknown' }).locked, true);
-  assert.equal(startAccess(record, id(4)).allowed, false);
-  assert.equal(startAccess(record, id(4), true).access.gamesStarted, 4);
+  for (let n=1; n<=10; n++) { const result=startAccess(record,id(n)); assert.equal(result.allowed,true); record=result.access; }
+  assert.equal(publicAccess(record).locked,false);
 });
 
-test('checking membership and starting a blocked game uses one verification and is idempotent', async () => {
+test('previously locked player can start a rated game and continue it after the fourth reservation', async () => {
   reset();
-  for (let n = 1; n <= 3; n++) await start(110, id(n));
-  const attempt = () => accessEndpoint({ action: 'checkAndStart', gameId: id(4) }, ctx(110));
-  assert.equal((await attempt()).allowed, false);
-  assert.equal((await accessEndpoint({ action: 'state' }, ctx(110))).gamesStarted, 3);
-  sdk.setMember('member'); sdk.calls.length = 0;
-  const started = await attempt();
-  assert.equal(started.subscribed, true); assert.equal(started.allowed, true); assert.equal(started.gamesStarted, 4);
-  assert.equal(sdk.calls.filter((call) => call.method === 'getChatMember').length, 1);
-  assert.equal((await attempt()).gamesStarted, 4);
-});
-
-test('verification failures are distinct from non-membership and never unlock a new game', async () => {
-  reset();
-  for (let n = 1; n <= 3; n++) await start(111, id(n));
-  for (const code of [400, 403, 429]) {
-    sdk.setMembershipError(Object.assign(new Error('private details'), { code }));
-    const result = await accessEndpoint({ action: 'checkAndStart', gameId: id(4) }, ctx(111));
-    assert.equal(result.allowed, false); assert.equal(result.membership.status, 'error');
-    assert.ok(result.membership.message); assert.doesNotMatch(result.membership.message, /private details/);
-  }
-  assert.equal(membershipFromTelegram({ status: 'restricted' }).status, 'unknown');
-  sdk.setMembershipError(null);
-  assert.equal((await accessEndpoint({ action: 'checkAndStart', gameId: id(4) }, ctx(111))).membership.status, 'not_subscribed');
-});
-
-test('simultaneous starts for a subscriber recheck membership after the free limit', async () => {
-  reset(); sdk.setMember('member');
-  const results = await Promise.all(Array.from({ length: 8 }, (_, i) => start(112, id(i + 1))));
-  assert.equal(results.filter((result) => result.allowed).length, 8);
-  assert.equal((await accessEndpoint({ action: 'state' }, ctx(112))).gamesStarted, 8);
-});
-
-test('an explicit check-and-start does not spend a free game without confirmed membership', async () => {
-  reset();
-  const result = await accessEndpoint({ action: 'checkAndStart', gameId: id(1) }, ctx(113));
-  assert.equal(result.allowed, false); assert.equal(result.membership.status, 'not_subscribed');
-  assert.equal((await accessEndpoint({ action: 'state' }, ctx(113))).gamesStarted, 0);
+  await sdk.kv.set('chess:access:120', { gamesStarted: 3, gameId: id(3), startedIds: [id(1), id(2), id(3)] });
+  sdk.setMembershipError(new Error('offline'));
+  await start(120, id(4));
+  const match = await ratedEndpoint({ action:'start', gameId:id(4) }, ctx(120));
+  assert.equal(match.game.status, 'playing');
+  const moved = await ratedEndpoint({ action:'move', gameId:id(4), revision:match.revision, from:52, to:36, level:0 }, ctx(120));
+  assert.equal(moved.revision, match.revision + 1);
+  assert.equal(sdk.calls.filter(c => c.method === 'getChatMember').length, 0);
 });

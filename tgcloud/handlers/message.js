@@ -29,7 +29,7 @@ export default async function (message) {
         userId: message.from.id, optionId: option.id, stars: option.stars, date: message.date,
       });
       if (recorded) {
-        await api.sendMessage({ chat_id: message.chat.id, text: 'Спасибо за поддержку! ⭐ Даже ЧитБот иногда умеет говорить «спасибо». Подписка на канал для продолжения нужна отдельно.' });
+        await api.sendMessage({ chat_id: message.chat.id, text: 'Спасибо за поддержку! ⭐ Даже ЧитБот иногда умеет говорить «спасибо».' });
       }
     }
     return;
@@ -61,7 +61,7 @@ export default async function (message) {
 
   await api.sendMessage({
     chat_id: message.chat.id,
-    text: 'Открой шахматы против хаотичного AI 👇\nПервые 3 партии бесплатно. Дальше — подписка на канал.',
+    text: 'Открой шахматы против хаотичного AI 👇\nИграйте без ограничений.',
     reply_markup: { inline_keyboard: [[{ text: 'Канал ЧитБота', url: CHANNEL_URL }]] },
   });
 }
