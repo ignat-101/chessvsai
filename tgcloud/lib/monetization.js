@@ -1,3 +1,4 @@
+export const FREE_GAMES = 3;
 export const CHANNEL_URL = 'https://t.me/chessagainstai';
 
 export const DONATION_OPTIONS = [
@@ -6,14 +7,14 @@ export const DONATION_OPTIONS = [
   { id: 'patron', stars: 250, label: 'Меценат', icon: '👑', description: 'Почётное звание спонсора шахматного хаоса.' },
 ];
 
-/** @typedef {{gamesStarted: number, gameId: string | null, startedIds: string[]}} AccessRecord */
+/** @typedef {{gamesStarted: number, gameId: string | null, startedIds: string[], confirmed: boolean}} AccessRecord */
 /** @typedef {'unknown' | 'subscribed' | 'not_subscribed' | 'unavailable' | 'error' | 'demo'} MembershipStatus */
 /** @typedef {{status: MembershipStatus, message?: string}} Membership */
 /** @typedef {{gamesStarted: number, freeGames: number, remaining: number, locked: boolean, subscribed: boolean, allowed: boolean, membership: Membership, channelUrl: string, gameId: string | null}} PublicAccess */
 
 /** @returns {AccessRecord} */
 export function emptyAccess() {
-  return { gamesStarted: 0, gameId: null, startedIds: [] };
+  return { gamesStarted: 0, gameId: null, startedIds: [], confirmed: false };
 }
 
 /** @param {unknown} value @returns {AccessRecord} */
@@ -24,7 +25,7 @@ export function normalizeAccess(value) {
   const gameId = typeof record.gameId === 'string' ? record.gameId : null;
   const startedIds = Array.isArray(record.startedIds) ? record.startedIds.filter((id) => typeof id === 'string').slice(-50) : [];
   if (gameId && !startedIds.includes(gameId)) startedIds.push(gameId);
-  return { gamesStarted, gameId, startedIds: startedIds.slice(-50) };
+  return { gamesStarted, gameId, startedIds: startedIds.slice(-50), confirmed: record.confirmed === true };
 }
 
 /** @param {unknown} value @returns {value is string} */
@@ -38,12 +39,14 @@ export function createGameId() {
   return `game-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`;
 }
 
-/** @param {AccessRecord} current @param {string} gameId @param {boolean} subscribed */
-export function startAccess(current, gameId, subscribed = false) {
+/** @param {AccessRecord} current @param {string} gameId */
+export function startAccess(current, gameId) {
   const access = normalizeAccess(current);
   if (access.gameId === gameId || access.startedIds.includes(gameId)) return { access, allowed: true };
+  if (access.gamesStarted >= FREE_GAMES && !access.confirmed) return { access, allowed: false };
   return {
     access: {
+      confirmed: access.confirmed,
       gamesStarted: access.gamesStarted + 1,
       gameId,
       startedIds: [...access.startedIds, gameId].slice(-50),
@@ -55,12 +58,13 @@ export function startAccess(current, gameId, subscribed = false) {
 /** @param {AccessRecord} current @param {Membership} membership @param {boolean} [allowed] @returns {PublicAccess} */
 export function publicAccess(current, membership = { status: 'unknown' }, allowed = true) {
   const access = normalizeAccess(current);
-  const subscribed = membership.status === 'subscribed';
+  const subscribed = access.confirmed;
+  membership = subscribed ? { status: 'subscribed' } : { status: 'unknown' };
   return {
     gamesStarted: access.gamesStarted,
-    freeGames: 0,
-    remaining: 0,
-    locked: false,
+    freeGames: FREE_GAMES,
+    remaining: Math.max(0, FREE_GAMES - access.gamesStarted),
+    locked: access.gamesStarted >= FREE_GAMES && !subscribed,
     subscribed,
     allowed,
     membership,
