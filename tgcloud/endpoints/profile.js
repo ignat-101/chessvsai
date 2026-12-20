@@ -17,7 +17,7 @@ export default async function (input = {}, ctx = {}) {
     if (!skin || !skin.stars) throw new EndpointError('Выберите скин.', { code: 'INVALID_SKIN' });
     if (profile.owned.includes(skin.id)) throw new EndpointError('Скин уже приобретён.', { code: 'ALREADY_OWNED' });
     try {
-      const invoiceUrl = await api.createInvoiceLink({ title: `Скин доски «${skin.name}»`, description: 'Косметический скин шахматной доски. Не влияет на игру и не заменяет подписку на канал.', payload: `chessvsai:skin:${user.id}:${skin.id}:${createGameId()}`, currency: 'XTR', prices: [{ label: skin.name, amount: skin.stars }] });
+      const invoiceUrl = await api.createInvoiceLink({ title: `Скин доски «${skin.name}»`, description: 'Косметический скин шахматной доски. Не влияет на игру.', payload: `chessvsai:skin:${user.id}:${skin.id}:${createGameId()}`, currency: 'XTR', prices: [{ label: skin.name, amount: skin.stars }] });
       return { invoiceUrl };
     } catch { throw new EndpointError('Не удалось открыть счёт.', { code: 'INVOICE_UNAVAILABLE' }); }
   } else if (action === 'friend_request') await requestFriend(user.id, input.targetId);

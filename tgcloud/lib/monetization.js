@@ -1,6 +1,4 @@
 export const CHANNEL_URL = 'https://t.me/chessagainstai';
-export const CHANNEL_CHAT_ID = '@chessagainstai';
-export const FREE_GAMES = 3;
 
 export const DONATION_OPTIONS = [
   { id: 'coffee', stars: 50, label: 'На кофе', icon: '☕', description: 'Чтобы бот бодрствовал и придумывал новые читы.' },
@@ -44,7 +42,6 @@ export function createGameId() {
 export function startAccess(current, gameId, subscribed = false) {
   const access = normalizeAccess(current);
   if (access.gameId === gameId || access.startedIds.includes(gameId)) return { access, allowed: true };
-  if (access.gamesStarted >= FREE_GAMES && !subscribed) return { access, allowed: false };
   return {
     access: {
       gamesStarted: access.gamesStarted + 1,
@@ -61,27 +58,15 @@ export function publicAccess(current, membership = { status: 'unknown' }, allowe
   const subscribed = membership.status === 'subscribed';
   return {
     gamesStarted: access.gamesStarted,
-    freeGames: FREE_GAMES,
-    remaining: Math.max(0, FREE_GAMES - access.gamesStarted),
-    locked: access.gamesStarted >= FREE_GAMES && !subscribed,
+    freeGames: 0,
+    remaining: 0,
+    locked: false,
     subscribed,
     allowed,
     membership,
     channelUrl: CHANNEL_URL,
     gameId: access.gameId,
   };
-}
-
-/** @param {{status?: string, is_member?: boolean} | null | undefined} member @returns {Membership} */
-export function membershipFromTelegram(member) {
-  if (member?.status === 'creator' || member?.status === 'administrator' || member?.status === 'member' ||
-      (member?.status === 'restricted' && member.is_member === true)) {
-    return { status: 'subscribed' };
-  }
-  if (member?.status === 'left' || member?.status === 'kicked' || (member?.status === 'restricted' && member.is_member === false)) {
-    return { status: 'not_subscribed' };
-  }
-  return { status: 'unknown' };
 }
 
 /** @param {unknown} id */
