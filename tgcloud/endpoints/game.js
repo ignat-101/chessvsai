@@ -1,5 +1,5 @@
 import { kv, EndpointError } from 'sdk';
-import { accessState, reserveGame } from '../lib/access.js';
+import { accessState, confirmAccess, reserveGame } from '../lib/access.js';
 import { cheatLine, complaintLine, greetingLine } from '../lib/dialogue.js';
 import { createGameId, validGameId } from '../lib/monetization.js';
 import { applyMove, hasLegalMove, inCheck, legalTargets } from '../lib/chess.js';
@@ -69,12 +69,14 @@ export default async function (input = {}, ctx = {}) {
   const key = `chess:game:${userId}`;
   const action = input?.action ?? 'state';
 
-  if (action === 'access' || action === 'checkSubscription') return accessState(userId);
+  if (action === 'access') return accessState(userId);
+  if (action === 'checkSubscription') return confirmAccess(userId);
 
   if (action === 'new') {
     const gameId = input?.gameId ?? createGameId();
     if (!validGameId(gameId)) throw new EndpointError('Некорректный идентификатор партии.', { code: 'INVALID_GAME_ID' });
     const access = await reserveGame(userId, gameId);
+    if (!access.allowed) throw new EndpointError('Подтвердите подписку, чтобы начать новую партию.', { code: 'SUBSCRIPTION_REQUIRED' });
     const existing = await kv.get(key);
     if (existing?.gameId === gameId) return { ...existing, access };
     const state = newState(gameId);
@@ -87,6 +89,7 @@ export default async function (input = {}, ctx = {}) {
     const gameId = validGameId(input?.gameId) ? input.gameId : createGameId();
     if (action === 'complain') return { ...newState(gameId), message: complaintLine({ hasMove: false }) };
     const access = await reserveGame(userId, gameId);
+    if (!access.allowed) return { ...newState(gameId), access, locked: true };
     state = newState(gameId);
     await kv.set(key, state);
   }

@@ -10,12 +10,14 @@ function saveLocalAccess(access: AccessRecord) { writeStored(storageKey('access'
 
 export async function requestAccess(action: 'state' | 'start' | 'check' | 'checkAndStart', gameId?: string): Promise<PublicAccess> {
   if (cloudAvailable() || telegramContext()) return callEndpoint<PublicAccess>('access', { action, ...(gameId ? { gameId } : {}) });
-  const current = localAccess();
+  const stored = localAccess();
+  const current = action === 'check' || action === 'checkAndStart' ? { ...stored, confirmed: true } : stored;
   if ((action === 'start' || action === 'checkAndStart') && gameId) {
     const result = startAccess(current, gameId);
-    saveLocalAccess(result.access);
-    return publicAccess(result.access);
+    if (result.allowed) saveLocalAccess(result.access);
+    return publicAccess(result.access, undefined, result.allowed);
   }
+  if (action === 'check') saveLocalAccess(current);
   return publicAccess(current);
 }
 

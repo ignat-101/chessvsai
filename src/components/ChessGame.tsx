@@ -4,10 +4,10 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import ProfileModal, { type Skin } from "./ProfileModal";
 import { Board, Castle, Color, Kind, Piece, VALUE, applyMove, hasLegalMove, inCheck, initialBoard, kingIndex, legalTargets, sq } from "@/lib/chess";
 import { Action, AiResult, computeAiMove } from "@/lib/cheat-ai";
-import { requestAccess, requestDonation } from "@/lib/access";
+import { requestAccess, requestDonation, type PublicAccess } from "@/lib/access";
 import { callEndpoint, cloudAvailable, openExternal, readStored, storageKey, tg, waitForTelegramBridge, writeStored } from "@/lib/telegram";
 import { useMiniAppViewport } from "@/lib/useMiniAppViewport";
-import { DONATION_OPTIONS, createGameId, validGameId } from "../../tgcloud/lib/monetization.js";
+import { CHANNEL_URL, DONATION_OPTIONS, createGameId, validGameId } from "../../tgcloud/lib/monetization.js";
 import { complaintLine, endLine, greetingLine, thinkingLine } from "../../tgcloud/lib/dialogue.js";
 
 interface MoveRec { san: string; side: Color; cheat?: string; }
@@ -105,6 +105,10 @@ export default function ChessGame() {
   const [level, setLevel] = useState(2);
   const [bubble, setBubble] = useState<Bubble>({ text: "Привет! Я играю по своим правилам. 😉" });
   const [user, setUser] = useState<{ name: string; photo?: string }>({ name: "Вы" });
+  const [access, setAccess] = useState<PublicAccess | null>(null);
+  const [showGate, setShowGate] = useState(false);
+  const [checking, setChecking] = useState(false);
+  const [gateError, setGateError] = useState("");
   const [ready, setReady] = useState(false);
   const [accessError, setAccessError] = useState("");
   const [initAttempt, setInitAttempt] = useState(0);
@@ -121,6 +125,8 @@ export default function ChessGame() {
   const token = useRef(0);
   const strip = useRef<HTMLDivElement>(null);
   const donateRef = useRef<HTMLDivElement>(null);
+  const gateRef = useRef<HTMLDivElement>(null);
+  const pendingId = useRef<string | null>(null);
   const gameId = useRef<string | null>(null);
   const bubbleRef = useRef<Bubble>(bubble);
   const startingRef = useRef(false);
@@ -162,8 +168,10 @@ export default function ChessGame() {
         if (typeof restored.level === "number" && restored.level >= 0 && restored.level <= 3) setLevel(restored.level);
         if (restored.bubble && typeof restored.bubble.text === "string") setBubble(restored.bubble);
       } else setBubble({ text: greetingLine() });
-      await requestAccess("start", id);
+      const result = await requestAccess("start", id);
       if (gameId.current !== id) return;
+      setAccess(result);
+      if (!result.allowed) { pendingId.current = id; setShowGate(true); return; }
       if (sessionCloud.current) {
         const match = await callEndpoint<RatedMatch>("ratedGame", { action: "start", gameId: id });
         if (gameId.current !== id) return;
@@ -192,13 +200,13 @@ export default function ChessGame() {
   }, [game.status]);
 
   useEffect(() => {
-    if (!showDonate) return;
-    const dialog = donateRef.current;
+    if (!showDonate && !showGate) return;
+    const dialog = showGate ? gateRef.current : donateRef.current;
     const previousFocus = document.activeElement as HTMLElement | null;
     const first = dialog?.querySelector<HTMLElement>("button, a, [tabindex='0']");
     first?.focus();
     const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape") { setShowDonate(false); return; }
+      if (event.key === "Escape") { setShowDonate(false); setShowGate(false); return; }
       if (event.key !== "Tab" || !dialog) return;
       const focusable = Array.from(dialog.querySelectorAll<HTMLElement>("button:not(:disabled), a[href], [tabindex='0']"));
       if (!focusable.length) return;
@@ -208,7 +216,7 @@ export default function ChessGame() {
     };
     document.addEventListener("keydown", onKey);
     return () => { document.removeEventListener("keydown", onKey); previousFocus?.focus?.(); };
-  }, [showDonate]);
+  }, [showDonate, showGate]);
 
   const targets = useMemo(() => selected !== null && game.status === "playing" && !thinking && ready ? legalTargets(game.board, selected, game.castle) : [], [selected, game, thinking, ready]);
   const haptic = { light: () => tg()?.HapticFeedback?.impactOccurred("light"), err: () => tg()?.HapticFeedback?.notificationOccurred("error"), ok: () => tg()?.HapticFeedback?.notificationOccurred("success") };
@@ -303,11 +311,14 @@ export default function ChessGame() {
 
   async function restart() {
     if (startingRef.current) return;
+    if (!ready && pendingId.current) { setShowGate(true); return; }
     startingRef.current = true; setStarting(true); setAccessError("");
     const id = restartId.current ?? createGameId();
     restartId.current = id;
     try {
-      await requestAccess("start", id);
+      const result = await requestAccess("start", id);
+      setAccess(result);
+      if (!result.allowed) { pendingId.current = id; setGateError(""); setShowGate(true); return; }
       await finishStart(id);
     } catch (error) {
       const message = error instanceof Error ? error.message : "Не удалось начать партию. Проверьте соединение и попробуйте ещё раз.";
@@ -337,6 +348,20 @@ export default function ChessGame() {
     setGame((previous) => ({ ...previous, complaints: count }));
     setBubble({ text, cheat: last?.cheat ?? undefined, cheatCode: last?.cheatCode, complaint: true });
     haptic.light();
+  }
+
+  async function confirmSubscription() {
+    if (checking) return;
+    setChecking(true); setGateError("");
+    try {
+      const id = pendingId.current;
+      const result = await requestAccess(id ? "checkAndStart" : "check", id ?? undefined);
+      setAccess(result);
+      if (id && result.allowed) await finishStart(id);
+      pendingId.current = null; setShowGate(false);
+      setNotice("Доступ открыт.");
+    } catch (error) { setGateError(error instanceof Error ? error.message : "Не удалось открыть доступ. Попробуйте ещё раз."); }
+    finally { setChecking(false); }
   }
 
   async function support(optionId: string) {
@@ -372,8 +397,8 @@ export default function ChessGame() {
     </div></div>
 
       <div className="access-bar">
-        <span className="access-chip"><span className="access-dot access-dot-active" /><span>Играйте без ограничений</span></span>
-        <div className="access-actions"><button type="button" className="support-button" aria-label="Поддержать ЧитБота" title="Добровольная поддержка в Telegram Stars" onClick={() => { setDonationMessage(""); setShowDonate(true); }}><span aria-hidden="true">⭐</span><span className="support-full">Поддержать</span><span className="support-short">Stars</span></button></div>
+        <span className="access-chip"><span className={`access-dot${access?.subscribed ? " access-dot-active" : ""}`} /><span>{access?.subscribed ? "Доступ открыт" : `Бесплатно: ${Math.min(access?.gamesStarted ?? 0, 3)} / 3`}</span></span>
+        <div className="access-actions"><button type="button" className="access-link" onClick={() => { setGateError(""); setShowGate(true); }}>Канал ↗</button><button type="button" className="support-button" aria-label="Поддержать ЧитБота" title="Добровольная поддержка в Telegram Stars" onClick={() => { setDonationMessage(""); setShowDonate(true); }}><span aria-hidden="true">⭐</span><span className="support-full">Поддержать</span><span className="support-short">Stars</span></button></div>
       </div>
 
       <div className="opponent-row">
@@ -410,11 +435,23 @@ export default function ChessGame() {
       <div className="player-row">{user.photo ? <img src={user.photo} alt="" className="avatar player-avatar object-cover" /> : <div className="avatar player-avatar">{user.name.slice(0, 1).toUpperCase()}</div>}<div className="player-details"><div className="player-name truncate">{user.name}</div><Captured pieces={game.lost.b} adv={diff > 0 ? diff : 0} /></div>{game.status === "playing" && <div className="turn-badge">{!ready ? "Загрузка…" : thinking ? "Ход бота…" : "Ваш ход"}</div>}</div>
 
       <div className="difficulty" role="group" aria-label="Наглость бота">{LEVELS.map((item, i) => <button key={item.name} type="button" onClick={() => setLevel(i)} aria-label={item.name} title={item.name} aria-pressed={level === i} className={`difficulty-option ${level === i ? "difficulty-active" : ""}`}><span aria-hidden="true">{item.icon}</span><span>{item.name}</span></button>)}</div>
-      <div className="game-actions"><button type="button" onClick={() => void resign()} disabled={game.status !== "playing" || !ready || thinking} className="btn-gray disabled:opacity-50">🏳️ Сдаться</button><button type="button" onClick={() => void restart()} disabled={starting || thinking || (!ready && !accessError)} className="btn-green disabled:opacity-50">{starting ? "Открываем…" : "♟️ Новая партия"}</button></div>
+      <div className="game-actions"><button type="button" onClick={() => void resign()} disabled={game.status !== "playing" || !ready || thinking} className="btn-gray disabled:opacity-50">🏳️ Сдаться</button><button type="button" onClick={() => void restart()} disabled={starting || thinking || (!ready && !accessError && !pendingId.current)} className="btn-green disabled:opacity-50">{starting ? "Открываем…" : "♟️ Новая партия"}</button></div>
     </div>
     {accessError ? <div className="inline-notice" role="alert">{accessError} <button type="button" onClick={() => setInitAttempt((value) => value + 1)}>Повторить</button></div> : notice && <div className="inline-notice" role="status">{notice}</div>}
 
     {showProfile && <ProfileModal onClose={closeProfile} onSkin={applySkin} />}
+
+    {showGate && <div className="modal-backdrop" onClick={(event) => { if (event.target === event.currentTarget) setShowGate(false); }}><div className="modal-card" role="dialog" aria-modal="true" aria-labelledby="gate-title" aria-describedby="gate-description" ref={gateRef}>
+      <button type="button" className="modal-close" aria-label="Закрыть" onClick={() => setShowGate(false)}>×</button>
+      <div className="modal-kicker"><span>♟</span> ШАХМАТЫ × TELEGRAM</div><h2 id="gate-title">Подписка на канал</h2>
+      <p id="gate-description" className="modal-copy">Первые три партии бесплатны. Для продолжения подпишитесь на наш канал и подтвердите это кнопкой ниже.</p>
+      <div className="channel-card"><span>♟</span><span><strong>ЧитБот · шахматный хаос</strong><small>@chessagainstai</small></span></div>
+      <button type="button" className="modal-primary" onClick={() => openExternal(CHANNEL_URL)}>Открыть канал ↗</button>
+      <button type="button" className="modal-secondary" disabled={checking} onClick={() => void confirmSubscription()}>{checking ? "Открываем…" : "Я подписался — продолжить"}</button>
+      <p className="modal-status">Подтверждение работает автоматически, реальная подписка не проверяется.</p>
+      {gateError && <p className="modal-status" role="alert">{gateError}</p>}
+      <button type="button" className="modal-dismiss" onClick={() => setShowGate(false)}>Не сейчас</button>
+    </div></div>}
 
     {showDonate && <div className="modal-backdrop" onClick={(event) => { if (event.target === event.currentTarget) setShowDonate(false); }}><div className="modal-card donation-card" role="dialog" aria-modal="true" aria-labelledby="donate-title" aria-describedby="donate-description" ref={donateRef}>
       <button type="button" className="modal-close" aria-label="Закрыть" onClick={() => setShowDonate(false)}>×</button><div className="modal-kicker"><span>★</span> ДОБРОВОЛЬНАЯ ПОДДЕРЖКА</div><h2 id="donate-title">Покормите ЧитБота.</h2><p id="donate-description" className="modal-copy">Если хаос вам понравился — поддержите проект в Telegram Stars. Это совершенно необязательно.</p><div className="donation-options">{DONATION_OPTIONS.map((option) => <button type="button" key={option.id} disabled={!!donating} onClick={() => void support(option.id)}><span className="donation-emoji" aria-hidden="true">{option.icon}</span><strong>{option.label}</strong><span>{donating === option.id ? "Открываем…" : `⭐ ${option.stars}`}</span><small>{option.description}</small></button>)}</div>{donationMessage && <p className="modal-status" role="status">{donationMessage}</p>}<button type="button" className="modal-dismiss" onClick={() => setShowDonate(false)}>Вернуться к игре</button>
