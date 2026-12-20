@@ -28,15 +28,38 @@ export function cloudAvailable(): boolean {
   return !!(webApp?.Serverless?.call && webApp.initDataUnsafe?.user?.id != null);
 }
 
+// Do not silently switch a Telegram user to an unrelated local demo if its bridge is still loading.
+export function telegramContext(): boolean {
+  if (typeof window === 'undefined') return false;
+  const webApp = tg();
+  if (webApp?.initData || webApp?.initDataUnsafe?.user?.id != null) return true;
+  const launch = `${window.location.search}&${window.location.hash}`;
+  const native = window as unknown as { TelegramWebviewProxy?: unknown; TelegramWebviewProxyProto?: unknown };
+  return /(?:^|[?#&])tgWebAppData=/.test(launch) || !!native.TelegramWebviewProxy || !!native.TelegramWebviewProxyProto;
+}
+
+export async function waitForTelegramBridge(): Promise<void> {
+  if (!telegramContext() || cloudAvailable()) return;
+  const deadline = Date.now() + 4000;
+  while (!cloudAvailable() && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 100));
+  if (!cloudAvailable()) throw new Error('Не удалось подключиться к Telegram. Откройте игру из бота и обновите Telegram.');
+}
+
 export function callEndpoint<T>(name: string, input: Record<string, unknown>): Promise<T> {
   const webApp = tg();
-  if (!webApp?.Serverless?.call || webApp.initDataUnsafe?.user?.id == null) return Promise.reject(new Error('TELEGRAM_REQUIRED'));
+  if (!webApp?.Serverless?.call || webApp.initDataUnsafe?.user?.id == null) return Promise.reject(new Error('Не удалось подключиться к Telegram. Откройте игру из бота и обновите Telegram.'));
   return new Promise((resolve, reject) => {
-    webApp.Serverless!.call<T>(name, input, (error, result) => {
-      if (error) { reject(new Error(error.message || 'SERVER_ERROR')); return; }
-      if (result === undefined) { reject(new Error('SERVER_ERROR')); return; }
-      resolve(result);
-    });
+    let settled = false;
+    const timer = setTimeout(() => { if (!settled) { settled = true; reject(new Error('Telegram не ответил. Проверьте соединение и попробуйте снова.')); } }, 12000);
+    try {
+      webApp.Serverless!.call<T>(name, input, (error, result) => {
+        if (settled) return;
+        settled = true; clearTimeout(timer);
+        if (error) { reject(new Error(error.message || 'Ошибка Telegram. Попробуйте снова.')); return; }
+        if (result === undefined) { reject(new Error('Telegram не вернул ответ. Попробуйте снова.')); return; }
+        resolve(result);
+      });
+    } catch (error) { if (!settled) { settled = true; clearTimeout(timer); reject(error); } }
   });
 }
 

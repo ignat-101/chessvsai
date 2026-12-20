@@ -5,7 +5,7 @@ import ProfileModal, { type Skin } from "./ProfileModal";
 import { Board, Castle, Color, Kind, Piece, VALUE, applyMove, hasLegalMove, inCheck, initialBoard, kingIndex, legalTargets, sq } from "@/lib/chess";
 import { Action, AiResult, computeAiMove } from "@/lib/cheat-ai";
 import { requestAccess, requestDonation, type PublicAccess } from "@/lib/access";
-import { callEndpoint, cloudAvailable, openExternal, readStored, storageKey, tg, writeStored } from "@/lib/telegram";
+import { callEndpoint, cloudAvailable, openExternal, readStored, storageKey, tg, waitForTelegramBridge, writeStored } from "@/lib/telegram";
 import { useMiniAppViewport } from "@/lib/useMiniAppViewport";
 import { CHANNEL_URL, DONATION_OPTIONS, emptyAccess, createGameId, publicAccess, validGameId } from "../../tgcloud/lib/monetization.js";
 import { complaintLine, endLine, greetingLine, thinkingLine } from "../../tgcloud/lib/dialogue.js";
@@ -62,6 +62,7 @@ function applyAction(g: GameState, action: Action, cheat?: string): GameState {
   if (action.kind === "move") return doMove(g, action.from, action.to, cheat);
   const board = g.board.slice();
   const old = board[action.at];
+  if (old?.t === "K") return g;
   const lost = { ...g.lost };
   if (old) lost[old.c] = [...lost[old.c], old];
   if (action.kind === "spawn") {
@@ -138,11 +139,9 @@ export default function ChessGame() {
   const initializedAttempt = useRef<number | null>(null);
   const revision = useRef(0);
   const restartId = useRef<string | null>(null);
+  const sessionCloud = useRef(false);
 
   useEffect(() => { bubbleRef.current = bubble; }, [bubble]);
-  useEffect(() => {
-    if (cloudAvailable()) void callEndpoint<{ skin: Skin }>("profile", { action: "appearance" }).then((result) => setSkin(result.skin)).catch(() => {});
-  }, []);
 
   useEffect(() => {
     if (!notice) return;
@@ -153,30 +152,33 @@ export default function ChessGame() {
   useEffect(() => {
     if (initializedAttempt.current === initAttempt && gameId.current) return;
     initializedAttempt.current = initAttempt;
-    const webApp = tg();
-    try {
-      webApp?.ready(); webApp?.expand(); webApp?.setHeaderColor?.("#262522"); webApp?.setBackgroundColor?.("#262522"); webApp?.disableVerticalSwipes?.();
-      const telegramUser = webApp?.initDataUnsafe?.user;
-      if (telegramUser) setUser({ name: telegramUser.first_name || telegramUser.username || "Вы", photo: telegramUser.photo_url });
-    } catch { /* вне Telegram */ }
-
-    const saved = readStored<Session>(storageKey("session"));
-    const restored = validSession(saved) ? saved : null;
-    const id = gameId.current ?? restored?.gameId ?? createGameId();
-    gameId.current = id;
-    const restoredGame = restored ? restoreGame(restored.game) : newGame();
-    if (restored) {
-      setGame(restoredGame);
-      if (typeof restored.level === "number" && restored.level >= 0 && restored.level <= 3) setLevel(restored.level);
-      if (restored.bubble && typeof restored.bubble.text === "string") setBubble(restored.bubble);
-    } else setBubble({ text: greetingLine() });
     setAccessError("");
     setReady(false);
-    requestAccess("start", id).then(async (result) => {
+    void (async () => {
+      await waitForTelegramBridge();
+      const webApp = tg();
+      sessionCloud.current = cloudAvailable();
+      try {
+        webApp?.ready(); webApp?.expand(); webApp?.setHeaderColor?.("#262522"); webApp?.setBackgroundColor?.("#262522"); webApp?.disableVerticalSwipes?.();
+        const telegramUser = webApp?.initDataUnsafe?.user;
+        if (telegramUser) setUser({ name: telegramUser.first_name || telegramUser.username || "Вы", photo: telegramUser.photo_url });
+      } catch { /* вне Telegram */ }
+      if (sessionCloud.current) void callEndpoint<{ skin: Skin }>("profile", { action: "appearance" }).then((result) => setSkin(result.skin)).catch(() => {});
+      const saved = readStored<Session>(storageKey("session"));
+      const restored = validSession(saved) ? saved : null;
+      const id = gameId.current ?? restored?.gameId ?? createGameId();
+      gameId.current = id;
+      const restoredGame = restored ? restoreGame(restored.game) : newGame();
+      if (restored) {
+        setGame(restoredGame);
+        if (typeof restored.level === "number" && restored.level >= 0 && restored.level <= 3) setLevel(restored.level);
+        if (restored.bubble && typeof restored.bubble.text === "string") setBubble(restored.bubble);
+      } else setBubble({ text: greetingLine() });
+      const result = await requestAccess("start", id);
       if (gameId.current !== id) return;
       setAccess(result); setBlocked(!result.allowed);
       if (!result.allowed) { setReady(true); setShowGate(true); return; }
-      if (cloudAvailable()) {
+      if (sessionCloud.current) {
         const match = await callEndpoint<RatedMatch>("ratedGame", { action: "start", gameId: id });
         if (gameId.current !== id) return;
         revision.current = match.revision;
@@ -184,7 +186,7 @@ export default function ChessGame() {
         if (match.bubble) setBubble(match.bubble);
       } else if (restored?.pendingAi && restoredGame.status === "playing") void runAi(restoredGame, token.current, restored.level ?? 2);
       setReady(true);
-    }).catch(() => { setAccessError("Не удалось загрузить партию. Проверьте соединение и попробуйте ещё раз."); setReady(false); });
+    })().catch((error) => { setAccessError(error instanceof Error ? error.message : "Не удалось загрузить партию. Проверьте соединение и попробуйте ещё раз."); setReady(false); });
     // Инициализация зависит только от явной повторной попытки; gameId стабилен при StrictMode.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [initAttempt]);
@@ -232,7 +234,7 @@ export default function ChessGame() {
     setBubble({ text: thinkingLine(previous) });
     const started = Date.now();
     let result: AiResult;
-    if (cloudAvailable()) {
+    if (sessionCloud.current) {
       try {
         const cloud = await callEndpoint<AiResult>("aiMove", { board: toCells(g.board), level: aiLevel, moveNo: g.moves.length, previous });
         if (!Array.isArray(cloud.actions) || typeof cloud.message !== "string") throw new Error("INVALID_AI_RESULT");
@@ -262,10 +264,14 @@ export default function ChessGame() {
 
   function play(from: number, to: number) {
     if (!ready || blocked || thinking || game.status !== "playing") return;
-    if (cloudAvailable()) { void playRated(from, to); return; }
+    if (sessionCloud.current) { void playRated(from, to); return; }
     const moved = doMove(game, from, to);
     setSelected(null); haptic.light();
-    if (kingIndex(moved.board, "b") < 0) { setGame({ ...moved, status: "won", reason: "Вы взяли короля" }); return; }
+    if (!hasLegalMove(moved.board, "b")) {
+      const mate = inCheck(moved.board, "b");
+      setGame({ ...moved, status: mate ? "won" : "draw", reason: mate ? "Мат боту" : "Пат" });
+      return;
+    }
     setGame(moved);
     if (gameId.current) writeStored(storageKey("session"), { gameId: gameId.current, game: moved, level, pendingAi: true } satisfies Session);
     void runAi(moved, token.current);
@@ -303,6 +309,13 @@ export default function ChessGame() {
     if (piece && piece.c === "w") setSelected(i === selected ? null : i); else setSelected(null);
   }
 
+  async function finishStart(id: string) {
+    const match = sessionCloud.current ? await callEndpoint<RatedMatch>("ratedGame", { action: "start", gameId: id }) : null;
+    token.current++; gameId.current = id; revision.current = match?.revision ?? 0; restartId.current = null;
+    setGame(match?.game ?? newGame()); setSelected(null); setThinking(false); setBlocked(false); setReady(true);
+    setBubble(match?.bubble ?? { text: greetingLine(bubbleRef.current.text, true) }); setShowGate(false); pendingStart.current = false; setGateMessage("");
+  }
+
   async function restart() {
     if (startingRef.current) return;
     startingRef.current = true; setStarting(true); setAccessError("");
@@ -311,18 +324,17 @@ export default function ChessGame() {
     try {
       const result = await requestAccess("start", id);
       setAccess(result);
-      if (!result.allowed) { pendingStart.current = true; setShowGate(true); setGateMessage(""); return; }
-      const match = cloudAvailable() ? await callEndpoint<RatedMatch>("ratedGame", { action: "start", gameId: id }) : null;
-      token.current++; gameId.current = id; revision.current = match?.revision ?? 0; restartId.current = null;
-      setGame(match?.game ?? newGame()); setSelected(null); setThinking(false); setBlocked(false); setReady(true);
-      setBubble(match?.bubble ?? { text: greetingLine(bubbleRef.current.text, true) }); setShowGate(false); pendingStart.current = false; setGateMessage("");
-    } catch { setAccessError("Не удалось начать партию. Проверьте соединение и попробуйте ещё раз."); }
-    finally { startingRef.current = false; setStarting(false); }
+      if (!result.allowed) { pendingStart.current = true; setShowGate(true); setGateMessage(result.membership.message ?? ""); return; }
+      await finishStart(id);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "Не удалось начать партию. Проверьте соединение и попробуйте ещё раз.";
+      if (showGate) setGateMessage(message); else setAccessError(message);
+    } finally { startingRef.current = false; setStarting(false); }
   }
 
   async function resign() {
     if (game.status !== "playing" || !ready || blocked || thinking) return;
-    if (cloudAvailable() && gameId.current) {
+    if (sessionCloud.current && gameId.current) {
       setThinking(true);
       try {
         const match = await callEndpoint<RatedMatch>("ratedGame", { action: "resign", gameId: gameId.current, revision: revision.current });
@@ -347,21 +359,23 @@ export default function ChessGame() {
   function openChannel() { setChannelOpened(true); openExternal(CHANNEL_URL); }
 
   async function checkSubscription() {
-    if (checking) return;
+    if (checking || startingRef.current) return;
     setChecking(true); setGateMessage("");
     try {
-      const result = await requestAccess("check", gameId.current ?? undefined);
+      const shouldStart = pendingStart.current || blocked;
+      const id = shouldStart ? (restartId.current ?? createGameId()) : gameId.current ?? undefined;
+      if (shouldStart && id) restartId.current = id;
+      const result = await requestAccess(shouldStart ? "checkAndStart" : "check", id);
       setAccess(result);
       if (result.subscribed) {
-        setGateMessage("Подписка подтверждена! Новые партии доступны.");
+        if (shouldStart && id && result.allowed) await finishStart(id);
+        else setShowGate(false);
         setNotice("Подписка подтверждена! Новые партии доступны.");
-        if (pendingStart.current || blocked) await restart(); else setShowGate(false);
         return;
       }
-      if (result.membership.status === "not_subscribed") setGateMessage("Подписка пока не найдена. Подпишитесь на канал и нажмите «Проверить» ещё раз.");
-      else if (result.membership.status === "error" || result.membership.status === "unavailable" || result.membership.status === "demo") setGateMessage(result.membership.message ?? "Проверка подписки доступна в Telegram.");
-      else setGateMessage("Telegram пока не подтвердил подписку. Попробуйте ещё раз.");
-    } catch { setGateMessage("Не удалось проверить подписку. Попробуйте ещё раз."); }
+      if (result.membership.status === "not_subscribed") setGateMessage("Подписка пока не найдена. Убедитесь, что подписались с этого аккаунта Telegram, и попробуйте ещё раз.");
+      else setGateMessage(result.membership.message ?? "Telegram пока не подтвердил подписку. Попробуйте ещё раз.");
+    } catch (error) { setGateMessage(error instanceof Error ? error.message : "Не удалось проверить подписку. Попробуйте ещё раз."); }
     finally { setChecking(false); }
   }
 
@@ -391,10 +405,11 @@ export default function ChessGame() {
 
   return <div ref={shellRef} className="game-shell">
     <div className="game-content">
+    <div className="top-bar"><button type="button" className="profile-button" onClick={() => setShowProfile(true)} aria-label="Открыть профиль, рейтинг, друзей и скины"><span className="profile-button-icon" aria-hidden="true">♟</span><span className="profile-button-copy"><strong>Профиль</strong><small>Рейтинг · друзья · скины</small></span><span className="profile-button-arrow" aria-hidden="true">›</span></button>
     <div ref={strip} className="move-strip hide-scroll flex w-full items-center gap-1.5 overflow-x-auto whitespace-nowrap bg-[#21201d] text-[13px] font-semibold text-[#c3c2c1]">
       {game.moves.length === 0 && <span className="text-[#7d7b79]">Ваш ход, белые</span>}
       {game.moves.map((move, i) => { if (move.side === "w") moveNum++; return <span key={i} className="flex items-center gap-1">{move.side === "w" && <span className="text-[#7d7b79]">{moveNum}.</span>}<span className={move.cheat ? "rounded bg-[#a33a32] px-1 text-white" : i === game.moves.length - 1 ? "rounded bg-[#3c3a37] px-1 text-white" : ""}>{move.san}</span></span>; })}
-    </div>
+    </div></div>
 
       <div className="access-bar">
         <span className="access-chip"><span className={`access-dot${access.subscribed ? " access-dot-active" : ""}`} /><span className="access-full">{access.subscribed ? "Подписка активна" : access.gamesStarted >= 3 ? "3 / 3 бесплатных партий" : access.gamesStarted ? `Бесплатно: ${access.gamesStarted} / 3` : "3 партии бесплатно"}</span><span className="access-short">{access.subscribed ? "Подписка" : access.gamesStarted >= 3 ? "3 / 3" : access.gamesStarted ? `${access.gamesStarted} / 3` : "3 бесплатно"}</span></span>
@@ -433,7 +448,7 @@ export default function ChessGame() {
         {game.status !== "playing" && <div className="board-overlay pop absolute inset-0 z-20 grid place-items-center bg-black/55 p-4"><div className="game-over-card w-full max-w-[280px] overflow-hidden rounded-xl bg-[#262522] text-center shadow-2xl"><div className={`game-over-title px-4 py-4 text-xl font-extrabold ${game.status === "won" ? "bg-[#81b64c]" : game.status === "lost" ? "bg-[#a33a32]" : "bg-[#5d5b58]"}`}>{game.status === "won" ? "Вы победили! 🏆" : game.status === "lost" ? "Вы проиграли" : "Ничья"}</div><div className="game-over-body px-4 pb-4 pt-3"><p className="game-over-reason mb-3 text-sm text-[#c3c2c1]">{game.reason}</p><button type="button" onClick={() => void restart()} disabled={starting || thinking} className="game-over-button btn-green w-full rounded-lg py-3 text-base">{starting ? "Открываем…" : "Новая партия"}</button>{access.locked && <p className="game-over-note mt-3 text-xs text-[#d7a95b]">Дальше — подписка на канал</p>}</div></div></div>}
       </div></div>
 
-      <div className="player-row">{user.photo ? <img src={user.photo} alt="" className="avatar player-avatar object-cover" /> : <div className="avatar player-avatar">{user.name.slice(0, 1).toUpperCase()}</div>}<div className="player-details"><div className="player-name truncate">{user.name}</div><Captured pieces={game.lost.b} adv={diff > 0 ? diff : 0} /></div><button type="button" className="profile-button" onClick={() => setShowProfile(true)} aria-label="Открыть профиль, рейтинг, друзей и скины">👤 Профиль</button>{game.status === "playing" && <div className="turn-badge">{!ready ? "Загрузка…" : thinking ? "Ход бота…" : "Ваш ход"}</div>}</div>
+      <div className="player-row">{user.photo ? <img src={user.photo} alt="" className="avatar player-avatar object-cover" /> : <div className="avatar player-avatar">{user.name.slice(0, 1).toUpperCase()}</div>}<div className="player-details"><div className="player-name truncate">{user.name}</div><Captured pieces={game.lost.b} adv={diff > 0 ? diff : 0} /></div>{game.status === "playing" && <div className="turn-badge">{!ready ? "Загрузка…" : thinking ? "Ход бота…" : "Ваш ход"}</div>}</div>
 
       <div className="difficulty" role="group" aria-label="Наглость бота">{LEVELS.map((item, i) => <button key={item.name} type="button" onClick={() => setLevel(i)} aria-label={item.name} title={item.name} aria-pressed={level === i} className={`difficulty-option ${level === i ? "difficulty-active" : ""}`}><span aria-hidden="true">{item.icon}</span><span>{item.name}</span></button>)}</div>
       <div className="game-actions"><button type="button" onClick={() => void resign()} disabled={game.status !== "playing" || !ready || blocked || thinking} className="btn-gray disabled:opacity-50">🏳️ Сдаться</button><button type="button" onClick={() => void restart()} disabled={starting || thinking || (!ready && !accessError)} className="btn-green disabled:opacity-50">{starting ? "Открываем…" : "♟️ Новая партия"}</button></div>
@@ -442,8 +457,8 @@ export default function ChessGame() {
 
     {showProfile && <ProfileModal onClose={closeProfile} onSkin={applySkin} />}
 
-    {showGate && <div className="modal-backdrop" onClick={(event) => { if (event.target === event.currentTarget) setShowGate(false); }}><div className="modal-card" role="dialog" aria-modal="true" aria-labelledby="gate-title" aria-describedby="gate-description" ref={gateRef}>
-      <button type="button" className="modal-close" aria-label="Закрыть" onClick={() => setShowGate(false)}>×</button><div className="modal-kicker"><span>03</span> ШАХМАТЫ × TELEGRAM</div><div className="modal-icon"><TelegramIcon /></div><h2 id="gate-title">Три партии сыграны.<br />Что дальше?</h2><p id="gate-description" className="modal-copy">Первые 3 партии бесплатны. Подпишитесь на канал — и играйте дальше без ограничений.</p><div className="channel-card"><span className="channel-avatar"><TelegramIcon /></span><span><strong>ЧитБот · шахматный хаос</strong><small>@chessagainstai</small></span><span className="channel-arrow" aria-hidden="true">↗</span></div><button type="button" className="modal-primary" onClick={openChannel}><TelegramIcon /> Открыть канал</button><button type="button" className="modal-secondary" disabled={checking} onClick={() => void checkSubscription()}>{checking ? "Проверяем подписку…" : "Я подписался — проверить"}</button>{gateMessage ? <p className="modal-status" role="status">{gateMessage}</p> : channelOpened ? <p className="modal-status" role="status">После подписки вернитесь сюда и нажмите «Проверить».</p> : <p className="modal-status">Каждая новая партия, включая перезапуск, считается. Уже начатую партию можно доиграть.</p>}<button type="button" className="modal-dismiss" onClick={() => setShowGate(false)}>Не сейчас</button>
+    {showGate && <div className="modal-backdrop" onClick={(event) => { if (event.target === event.currentTarget) setShowGate(false); }}><div className="modal-card gate-card" role="dialog" aria-modal="true" aria-labelledby="gate-title" aria-describedby="gate-description" ref={gateRef}>
+      <button type="button" className="modal-close" aria-label="Закрыть" onClick={() => setShowGate(false)}>×</button><div className="modal-kicker"><span>03</span> ШАХМАТЫ × TELEGRAM</div><div className="modal-icon"><TelegramIcon /></div><h2 id="gate-title">{access.subscribed ? "Подписка активна" : access.gamesStarted >= 3 ? <>Три партии сыграны.<br />Что дальше?</> : "Подписка на канал"}</h2><p id="gate-description" className="modal-copy">Первые 3 партии бесплатны. Подпишитесь на канал — и играйте дальше без ограничений.</p><div className="channel-card"><span className="channel-avatar"><TelegramIcon /></span><span><strong>ЧитБот · шахматный хаос</strong><small>@chessagainstai</small></span><span className="channel-arrow" aria-hidden="true">↗</span></div><button type="button" className="modal-primary" onClick={openChannel}><TelegramIcon /> Открыть канал</button><button type="button" className="modal-secondary" disabled={checking} onClick={() => void checkSubscription()}>{checking ? "Проверяем подписку…" : "Я подписался — проверить"}</button>{gateMessage ? <p className="modal-status" role="status">{gateMessage}</p> : channelOpened ? <p className="modal-status" role="status">После подписки вернитесь сюда и нажмите «Проверить».</p> : <p className="modal-status">Каждая новая партия, включая перезапуск, считается. Уже начатую партию можно доиграть.</p>}<button type="button" className="modal-dismiss" onClick={() => setShowGate(false)}>Не сейчас</button>
     </div></div>}
 
     {showDonate && <div className="modal-backdrop" onClick={(event) => { if (event.target === event.currentTarget) setShowDonate(false); }}><div className="modal-card donation-card" role="dialog" aria-modal="true" aria-labelledby="donate-title" aria-describedby="donate-description" ref={donateRef}>

@@ -78,7 +78,7 @@ export function membershipFromTelegram(member) {
       (member?.status === 'restricted' && member.is_member === true)) {
     return { status: 'subscribed' };
   }
-  if (member?.status === 'left' || member?.status === 'kicked' || member?.status === 'restricted') {
+  if (member?.status === 'left' || member?.status === 'kicked' || (member?.status === 'restricted' && member.is_member === false)) {
     return { status: 'not_subscribed' };
   }
   return { status: 'unknown' };

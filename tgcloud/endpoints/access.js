@@ -8,9 +8,9 @@ export default async function (input = {}, ctx = {}) {
   const action = input?.action ?? 'state';
   if (action === 'state') return accessState(userId, input?.gameId);
   if (action === 'check') return accessState(userId, input?.gameId, true);
-  if (action === 'start') {
+  if (action === 'start' || action === 'checkAndStart') {
     if (!validGameId(input?.gameId)) throw new EndpointError('Некорректный идентификатор партии.', { code: 'INVALID_GAME_ID' });
-    return reserveGame(userId, input.gameId);
+    return reserveGame(userId, input.gameId, action === 'checkAndStart');
   }
   throw new EndpointError('Неизвестное действие.', { code: 'INVALID_ACTION' });
 }

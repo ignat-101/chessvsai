@@ -73,7 +73,7 @@ export default function ProfileModal({ onClose, onSkin }: { onClose: () => void;
     } catch (error) { setBusy(false); setMessage(error instanceof Error ? error.message : "Не удалось открыть счёт."); }
   }
   const list = (players: Player[], kind: "friends" | "incoming" | "outgoing") => players.map((player) => <div className="profile-person" key={player.id}>
-    <div><strong>{player.name}</strong><small>{player.username ? `@${player.username}` : `ID ${player.id}`} · {player.rating} очков</small></div>
+    <span className="friend-avatar" aria-hidden="true">{player.name.slice(0, 1).toUpperCase()}</span><div><strong>{player.name}</strong><small>{player.username ? `@${player.username}` : `ID ${player.id}`} · {player.rating} очков</small></div>
     {kind === "incoming" && <button type="button" disabled={busy} onClick={() => void action("friend_accept", { targetId: player.id })}>Принять</button>}
     <button type="button" disabled={busy} onClick={() => void action(kind === "incoming" ? "friend_decline" : "friend_remove", { targetId: player.id })}>{kind === "friends" ? "Удалить" : kind === "incoming" ? "Отклонить" : "Отменить"}</button>
   </div>);

@@ -169,3 +169,44 @@ test('pure access model keeps free starts and public flags consistent', () => {
   assert.equal(startAccess(record, id(4)).allowed, false);
   assert.equal(startAccess(record, id(4), true).access.gamesStarted, 4);
 });
+
+test('checking membership and starting a blocked game uses one verification and is idempotent', async () => {
+  reset();
+  for (let n = 1; n <= 3; n++) await start(110, id(n));
+  const attempt = () => accessEndpoint({ action: 'checkAndStart', gameId: id(4) }, ctx(110));
+  assert.equal((await attempt()).allowed, false);
+  assert.equal((await accessEndpoint({ action: 'state' }, ctx(110))).gamesStarted, 3);
+  sdk.setMember('member'); sdk.calls.length = 0;
+  const started = await attempt();
+  assert.equal(started.subscribed, true); assert.equal(started.allowed, true); assert.equal(started.gamesStarted, 4);
+  assert.equal(sdk.calls.filter((call) => call.method === 'getChatMember').length, 1);
+  assert.equal((await attempt()).gamesStarted, 4);
+});
+
+test('verification failures are distinct from non-membership and never unlock a new game', async () => {
+  reset();
+  for (let n = 1; n <= 3; n++) await start(111, id(n));
+  for (const code of [400, 403, 429]) {
+    sdk.setMembershipError(Object.assign(new Error('private details'), { code }));
+    const result = await accessEndpoint({ action: 'checkAndStart', gameId: id(4) }, ctx(111));
+    assert.equal(result.allowed, false); assert.equal(result.membership.status, 'error');
+    assert.ok(result.membership.message); assert.doesNotMatch(result.membership.message, /private details/);
+  }
+  assert.equal(membershipFromTelegram({ status: 'restricted' }).status, 'unknown');
+  sdk.setMembershipError(null);
+  assert.equal((await accessEndpoint({ action: 'checkAndStart', gameId: id(4) }, ctx(111))).membership.status, 'not_subscribed');
+});
+
+test('simultaneous starts for a subscriber recheck membership after the free limit', async () => {
+  reset(); sdk.setMember('member');
+  const results = await Promise.all(Array.from({ length: 8 }, (_, i) => start(112, id(i + 1))));
+  assert.equal(results.filter((result) => result.allowed).length, 8);
+  assert.equal((await accessEndpoint({ action: 'state' }, ctx(112))).gamesStarted, 8);
+});
+
+test('an explicit check-and-start does not spend a free game without confirmed membership', async () => {
+  reset();
+  const result = await accessEndpoint({ action: 'checkAndStart', gameId: id(1) }, ctx(113));
+  assert.equal(result.allowed, false); assert.equal(result.membership.status, 'not_subscribed');
+  assert.equal((await accessEndpoint({ action: 'state' }, ctx(113))).gamesStarted, 0);
+});
