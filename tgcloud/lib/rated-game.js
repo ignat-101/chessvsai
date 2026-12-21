@@ -1,7 +1,8 @@
-import { kv, EndpointError } from 'sdk';
+import { EndpointError } from 'sdk';
 import { initialBoard, applyMove, legalTargets, hasLegalMove, inCheck, kingIndex, sq } from './chess.js';
 import { computeAiMove } from './cheat-ai.js';
-import { validGameId, normalizeAccess } from './monetization.js';
+import { validGameId } from './monetization.js';
+import { hasReservedGame } from './access.js';
 import { updateProfile } from './profiles.js';
 const FIG = { K: '♔', Q: '♕', R: '♖', B: '♗', N: '♘', P: '' };
 export function newRatedGame() { return { board: initialBoard(), castle: { K: true, Q: true }, moves: [], lost: { w: [], b: [] }, last: null, lastCheat: false, status: 'playing', reason: '', lastAi: null, complaints: 0 }; }
@@ -39,8 +40,7 @@ function score(profile, game) {
 export async function startRated(userId, gameId, level = 2) {
   if (!Number.isInteger(level) || level < 0 || level > 3) throw new EndpointError('Некорректный уровень.', { code: 'INVALID_LEVEL' });
   if (!validGameId(gameId)) throw new EndpointError('Некорректный ID партии.', { code: 'INVALID_GAME_ID' });
-  const access = normalizeAccess(await kv.get(`chess:access:${userId}`, { consistent: true }));
-  if (!access.startedIds.includes(gameId)) throw new EndpointError('Сначала начните разрешённую партию.', { code: 'GAME_NOT_RESERVED' });
+  if (!await hasReservedGame(userId, gameId)) throw new EndpointError('Сначала начните разрешённую партию.', { code: 'GAME_NOT_RESERVED' });
   const profile = await updateProfile(userId, (p) => {
     if (p.match?.gameId === gameId) return null;
     p.usedGames ??= [];
