@@ -12,16 +12,35 @@ const validId = (id) => /^\d{1,16}$/.test(String(id)) && Number.isSafeInteger(Nu
 export function initialProfile(user) {
   return { id: String(user.id), name: String(user.first_name || user.username || 'Игрок').slice(0, 60), username: user.username ? String(user.username).slice(0, 32) : '', rating: 1000, won: 0, lost: 0, draw: 0, owned: ['classic'], skin: 'classic', contacts: [], match: null };
 }
+// Financial and friend checks need an up-to-date profile.
 export async function getProfile(id) { return kv.get(key(id), { consistent: true }); }
 export async function updateProfile(id, change, createUser = null) {
   if (!validId(id)) throw new EndpointError('Некорректный игрок.', { code: 'INVALID_USER' });
-  let expected = await getProfile(id);
+  let expected = await kv.get(key(id));
+  // A normal read may be stale. CAS checks it atomically and returns the latest
+  // value on conflict, avoiding a rate-limited consistent read on every move.
+  if (!expected && !createUser) expected = await kv.get(key(id), { consistent: true });
   for (let i = 0; i < 30; i++) {
     if (!expected && !createUser) throw new EndpointError('Игрок не найден. Попросите его открыть игру.', { code: 'PROFILE_NOT_FOUND' });
     const current = expected ?? initialProfile(createUser);
-    const changed = change(JSON.parse(JSON.stringify(current)));
-    if (!changed && expected) return current;
+    let changed;
+    try { changed = change(JSON.parse(JSON.stringify(current))); }
+    catch (error) {
+      // A validation error against a stale profile must not reject a valid
+      // move. Confirm the snapshot atomically before propagating the error.
+      if (!(error instanceof EndpointError)) throw error;
+      if (expected) {
+        const checked = await kv.compareAndSwap(key(id), expected, expected);
+        if (!checked.ok) { expected = checked.value; continue; }
+      } else {
+        const latest = await kv.get(key(id), { consistent: true });
+        if (latest) { expected = latest; continue; }
+      }
+      throw error;
+    }
     const next = changed ?? current;
+    // Even an unchanged result must be checked: a stale read may contain an
+    // old match or name. Never return it until the atomic comparison succeeds.
     const result = await kv.compareAndSwap(key(id), expected, next);
     if (result.ok) return next;
     expected = result.value;
