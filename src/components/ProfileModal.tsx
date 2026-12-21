@@ -6,11 +6,10 @@ import { callEndpoint, cloudAvailable, tg } from "@/lib/telegram";
 export interface Skin { id: string; name: string; stars: number; light: string; dark: string; }
 interface Player { id: string; name: string; username: string; rating: number; won: number; lost: number; draw: number; skin: string; }
 interface Data { profile: Player; owned: string[]; skins: Skin[]; contacts: { friends: Player[]; incoming: Player[]; outgoing: Player[] }; leaderboard: Player[]; }
-type Tab = "profile" | "leaderboard" | "friends" | "skins";
+export type ProfileTab = "profile" | "leaderboard" | "friends" | "skins";
 
-export default function ProfileModal({ onClose, onSkin }: { onClose: () => void; onSkin: (skin: Skin) => void }) {
+export default function ProfileModal({ onClose, onSkin, onSupport, tab }: { onClose: () => void; onSkin: (skin: Skin) => void; onSupport: () => void; tab: ProfileTab }) {
   const dialog = useRef<HTMLDivElement>(null);
-  const [tab, setTab] = useState<Tab>("profile");
   const [data, setData] = useState<Data | null>(null);
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
@@ -28,19 +27,9 @@ export default function ProfileModal({ onClose, onSkin }: { onClose: () => void;
     setBusy(true); load().catch(() => setMessage("Не удалось загрузить профиль. Проверьте соединение и попробуйте снова.")).finally(() => setBusy(false));
   }, [available, load]);
   useEffect(() => {
-    const previous = document.activeElement as HTMLElement | null;
-    dialog.current?.querySelector<HTMLElement>("button")?.focus();
-    const key = (e: KeyboardEvent) => {
-      if (e.key === "Escape") { onClose(); return; }
-      if (e.key !== "Tab" || !dialog.current) return;
-      const controls = Array.from(dialog.current.querySelectorAll<HTMLElement>("button:not(:disabled), input:not(:disabled), a[href]"));
-      if (!controls.length) return;
-      const first = controls[0], last = controls[controls.length - 1];
-      if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
-      else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
-    };
+    const key = (event: KeyboardEvent) => { if (event.key === "Escape") onClose(); };
     document.addEventListener("keydown", key);
-    return () => { document.removeEventListener("keydown", key); previous?.focus(); };
+    return () => document.removeEventListener("keydown", key);
   }, [onClose]);
   async function action(name: string, args: Record<string, unknown> = {}) {
     if (busy) return;
@@ -77,11 +66,10 @@ export default function ProfileModal({ onClose, onSkin }: { onClose: () => void;
     {kind === "incoming" && <button type="button" disabled={busy} onClick={() => void action("friend_accept", { targetId: player.id })}>Принять</button>}
     <button type="button" disabled={busy} onClick={() => void action(kind === "incoming" ? "friend_decline" : "friend_remove", { targetId: player.id })}>{kind === "friends" ? "Удалить" : kind === "incoming" ? "Отклонить" : "Отменить"}</button>
   </div>);
-  return <div className="modal-backdrop" onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}><div ref={dialog} className="modal-card profile-modal" role="dialog" aria-modal="true" aria-labelledby="profile-title">
+  return <div className="profile-screen"><div ref={dialog} className="modal-card profile-modal" role="region" aria-labelledby="profile-title">
     <button type="button" className="modal-close" aria-label="Закрыть профиль" onClick={onClose}>×</button>
-    <div className="modal-kicker"><span>♟</span> CHESS VS AI</div><h2 id="profile-title">Профиль игрока</h2>
+    <div className="modal-kicker"><span>♟</span> CHESS VS AI</div><h2 id="profile-title">{({ profile: "Профиль игрока", leaderboard: "Рейтинг", friends: "Друзья", skins: "Скины" } as const)[tab]}</h2>
     {!available ? <p className="modal-copy">Профиль, рейтинг, друзья и покупки доступны внутри Telegram Mini App. В браузере работает демо игры.</p> : <>
-      <nav className="profile-tabs" aria-label="Разделы профиля">{([['profile','Профиль'],['leaderboard','Рейтинг'],['friends','Друзья'],['skins','Скины']] as const).map(([id, label]) => <button type="button" key={id} aria-pressed={tab === id} onClick={() => { setTab(id); setMessage(""); }} className={tab === id ? 'active' : ''}>{label}</button>)}</nav>
       {!data && <p className="modal-copy">{busy ? "Загружаем профиль…" : "Профиль не загружен."}</p>}
       {data && tab === "profile" && <div className="profile-content"><div className="profile-hero"><div className="profile-avatar">{data.profile.name.slice(0, 1).toUpperCase()}</div><strong>{data.profile.name}</strong><span>{data.profile.username ? `@${data.profile.username}` : `ID ${data.profile.id}`}</span><b>{data.profile.rating} <small>очков</small></b></div><div className="profile-stats"><div><b>{data.profile.won}</b><span>побед</span></div><div><b>{data.profile.lost}</b><span>поражений</span></div><div><b>{data.profile.draw}</b><span>ничьих</span></div></div><p className="profile-hint">Рейтинг: +25 за победу, −10 за поражение, ничья без изменений. Перезапуск незавершённой партии считается поражением.</p><p className="profile-hint">Ваш ID для друзей: <strong>{data.profile.id}</strong></p></div>}
       {data && tab === "leaderboard" && <div className="profile-content"><p className="profile-hint">Общий рейтинг против ЧитБота. Не является шахматным рейтингом Эло.</p>{data.leaderboard.map((p, i) => <div className="profile-person" key={p.id}><b className="profile-rank">{i + 1}</b><div><strong>{p.name}{p.id === data.profile.id ? " · вы" : ""}</strong><small>{p.won} побед</small></div><b>{p.rating}</b></div>)}{!data.leaderboard.length && <p className="profile-hint">Пока нет игроков.</p>}</div>}
@@ -90,5 +78,6 @@ export default function ProfileModal({ onClose, onSkin }: { onClose: () => void;
       {message && <p className="profile-message" role="status">{message}</p>}
       <button type="button" className="profile-refresh" disabled={busy} onClick={() => { setBusy(true); setMessage(""); void load().catch(() => setMessage("Не удалось обновить профиль.")).finally(() => setBusy(false)); }}>↻ Обновить</button>
     </>}
+    {tab === "profile" && <button type="button" className="profile-support" onClick={onSupport}>⭐ Поддержать проект</button>}
   </div></div>;
 }

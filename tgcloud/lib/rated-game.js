@@ -36,7 +36,8 @@ function score(profile, game) {
   if (game.status === 'lost') { profile.lost++; profile.rating = Math.max(0, profile.rating - 10); }
   if (game.status === 'draw') profile.draw++;
 }
-export async function startRated(userId, gameId) {
+export async function startRated(userId, gameId, level = 2) {
+  if (!Number.isInteger(level) || level < 0 || level > 3) throw new EndpointError('Некорректный уровень.', { code: 'INVALID_LEVEL' });
   if (!validGameId(gameId)) throw new EndpointError('Некорректный ID партии.', { code: 'INVALID_GAME_ID' });
   const access = normalizeAccess(await kv.get(`chess:access:${userId}`, { consistent: true }));
   if (!access.startedIds.includes(gameId)) throw new EndpointError('Сначала начните разрешённую партию.', { code: 'GAME_NOT_RESERVED' });
@@ -46,7 +47,7 @@ export async function startRated(userId, gameId) {
     if (p.usedGames.includes(gameId)) throw new EndpointError('Эта партия уже закончилась.', { code: 'GAME_REUSED' });
     p.usedGames = [...p.usedGames, gameId].slice(-50);
     if (p.match?.game.status === 'playing') score(p, { status: 'lost' });
-    p.match = { gameId, game: newRatedGame(), revision: 0, bubble: null };
+    p.match = { gameId, game: newRatedGame(), revision: 0, bubble: null, level };
     return p;
   });
   return profile.match;
@@ -63,7 +64,7 @@ export async function moveRated(userId, gameId, revision, from, to, level, previ
     let next = doMove(game, from, to); let bubble = null;
     if (!hasLegalMove(next.board, 'b')) next = inCheck(next.board, 'b') ? { ...next, status: 'won', reason: 'Мат боту' } : { ...next, status: 'draw', reason: 'Пат' };
     else {
-      const ai = computeAiMove(next.board, level, next.moves.length, typeof previous === 'string' ? previous.slice(0, 300) : '');
+      const ai = computeAiMove(next.board, match.level ?? level, next.moves.length, typeof previous === 'string' ? previous.slice(0, 300) : '');
       bubble = { text: ai.message, ...(ai.cheat ? { cheat: ai.cheat } : {}), ...(ai.cheatCode ? { cheatCode: ai.cheatCode } : {}) };
       if (ai.end) next = { ...next, status: ai.end === 'mate' ? 'won' : 'draw', reason: ai.end === 'mate' ? 'Мат боту' : 'Пат' };
       else {
@@ -72,7 +73,7 @@ export async function moveRated(userId, gameId, revision, from, to, level, previ
         next = judge(next);
       }
     }
-    score(p, next); p.match = { gameId, game: next, revision: revision + 1, bubble }; return p;
+    score(p, next); p.match = { ...match, game: next, revision: revision + 1, bubble, level: match.level ?? level }; return p;
   });
   return profile.match;
 }

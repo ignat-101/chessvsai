@@ -1,13 +1,13 @@
 import { api, kv } from 'sdk';
 import { CHANNEL_URL, donationOption, parseDonationPayload } from '../lib/monetization.js';
-import { parseSkinPayment } from '../lib/skin-payments.js';
+import { parseSkinPayment, validSettledSkinAmount } from '../lib/skin-payments.js';
 import { updateProfile } from '../lib/profiles.js';
 
 export default async function (message) {
   if (message.successful_payment) {
     const payment = message.successful_payment;
     const skin = parseSkinPayment(payment.invoice_payload, message.from?.id);
-    if (skin && payment.currency === 'XTR' && payment.total_amount === skin.stars && payment.telegram_payment_charge_id) {
+    if (skin && payment.currency === 'XTR' && validSettledSkinAmount(skin, payment.total_amount) && payment.telegram_payment_charge_id) {
       const charge = String(payment.telegram_payment_charge_id);
       let notify = false; let duplicate = false;
       await updateProfile(message.from.id, (profile) => {
@@ -38,7 +38,7 @@ export default async function (message) {
   if (message.refunded_payment) {
     const payment = message.refunded_payment;
     const skin = parseSkinPayment(payment.invoice_payload, message.from?.id);
-    if (skin && payment.currency === 'XTR' && payment.total_amount === skin.stars && payment.telegram_payment_charge_id) {
+    if (skin && payment.currency === 'XTR' && validSettledSkinAmount(skin, payment.total_amount) && payment.telegram_payment_charge_id) {
       const charge = String(payment.telegram_payment_charge_id);
       await updateProfile(message.from.id, (profile) => {
         profile.skinPayments ??= [];

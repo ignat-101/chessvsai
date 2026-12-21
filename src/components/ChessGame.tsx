@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import ProfileModal, { type Skin } from "./ProfileModal";
+import ProfileModal, { type Skin, type ProfileTab } from "./ProfileModal";
 import { Board, Castle, Color, Kind, Piece, VALUE, applyMove, hasLegalMove, inCheck, initialBoard, kingIndex, legalTargets, sq } from "@/lib/chess";
 import { Action, AiResult, computeAiMove } from "@/lib/cheat-ai";
 import { requestAccess, requestDonation, type PublicAccess } from "@/lib/access";
@@ -19,7 +19,7 @@ interface GameState {
 }
 interface Bubble { text: string; cheat?: string; cheatCode?: string; complaint?: boolean; }
 interface Session { gameId: string; game: GameState; level: number; bubble?: Bubble; pendingAi?: boolean; }
-interface RatedMatch { gameId: string; game: GameState; revision: number; bubble: Bubble | null; }
+interface RatedMatch { gameId: string; game: GameState; revision: number; bubble: Bubble | null; level?: number; }
 
 const FIG: Record<Kind, string> = { K: "♔", Q: "♕", R: "♖", B: "♗", N: "♘", P: "" };
 const PIECE_NAMES: Record<Kind, string> = { K: "король", Q: "ферзь", R: "ладья", B: "слон", N: "конь", P: "пешка" };
@@ -98,11 +98,39 @@ function BotIcon() {
   return <svg aria-hidden="true" viewBox="0 0 24 24" fill="none"><path d="M12 3v3m-2-3h4M6 8h12a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2Z" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"/><path d="M8 13h.01M16 13h.01M9 17h6M2 12v4m20-4v4" stroke="currentColor" strokeWidth="2" strokeLinecap="round"/><circle cx="12" cy="3" r="1.5" fill="currentColor"/></svg>;
 }
 
+type BotMood = "idle" | "thinking" | "cheat" | "complaint" | "happy" | "sad";
+
+/** The same little robot from the animated campaign, driven by the real game state. */
+function BotMascot({ mood }: { mood: BotMood }) {
+  const status: Record<BotMood, string> = {
+    idle: "ЧитБот ждёт ваш ход", thinking: "ЧитБот думает", cheat: "ЧитБот схитрил",
+    complaint: "ЧитБот отвечает на жалобу", happy: "ЧитБот радуется", sad: "ЧитБот расстроен",
+  };
+  return <div className={`bot-mascot bot-mascot--${mood}`} role="img" aria-label={status[mood]} data-bot-mood={mood}>
+    <svg viewBox="0 0 100 110" aria-hidden="true" focusable="false">
+      <path className="bot-antenna" d="M50 15V6" stroke="#c6f35c" strokeWidth="4" strokeLinecap="round" />
+      <circle className="bot-signal" cx="50" cy="6" r="5" fill="#c6f35c" />
+      <path className="bot-arm bot-arm-left" d="M23 84 9 96" stroke="#8ba580" strokeWidth="6" strokeLinecap="round" />
+      <path className="bot-arm bot-arm-right" d="M77 84 91 96" stroke="#8ba580" strokeWidth="6" strokeLinecap="round" />
+      <rect x="20" y="73" width="60" height="30" rx="10" fill="#374b39" stroke="#101a13" strokeWidth="3" />
+      <path d="m53 77-12 13h9l-4 9 16-15h-9l4-7z" fill="#c6f35c" />
+      <rect x="7" y="17" width="86" height="62" rx="17" fill="#50684c" stroke="#101a13" strokeWidth="3" />
+      <rect x="15" y="24" width="70" height="47" rx="11" fill="#15231a" />
+      <g className="bot-eyes" fill="#c6f35c"><circle cx="33" cy="43" r="6" /><circle cx="67" cy="43" r="6" /></g>
+      {mood === "thinking" ? <path d="M43 59h14" stroke="#f3efe3" strokeWidth="3" strokeLinecap="round" /> :
+        mood === "sad" ? <path d="M40 63q10-10 20 0" fill="none" stroke="#f3efe3" strokeWidth="3" strokeLinecap="round" /> :
+        <path d="M40 57q10 12 20 0" fill="none" stroke="#f3efe3" strokeWidth="3" strokeLinecap="round" />}
+    </svg>
+  </div>;
+}
+
 export default function ChessGame() {
   const [game, setGame] = useState<GameState>(newGame);
   const [selected, setSelected] = useState<number | null>(null);
   const [thinking, setThinking] = useState(false);
   const [level, setLevel] = useState(2);
+  const [draftLevel, setDraftLevel] = useState(2);
+  const [showSetup, setShowSetup] = useState(false);
   const [bubble, setBubble] = useState<Bubble>({ text: "Привет! Я играю по своим правилам. 😉" });
   const [user, setUser] = useState<{ name: string; photo?: string }>({ name: "Вы" });
   const [access, setAccess] = useState<PublicAccess | null>(null);
@@ -117,15 +145,18 @@ export default function ChessGame() {
   const [donating, setDonating] = useState<string | null>(null);
   const [donationMessage, setDonationMessage] = useState("");
   const [notice, setNotice] = useState("");
-  const [showProfile, setShowProfile] = useState(false);
+  const [page, setPage] = useState<"game" | ProfileTab>("game");
   const [skin, setSkin] = useState<Skin>({ id: "classic", name: "Классика", stars: 0, light: "#eeeed2", dark: "#769656" });
   const applySkin = useCallback((value: Skin) => setSkin(value), []);
-  const closeProfile = useCallback(() => setShowProfile(false), []);
+  const closeProfile = useCallback(() => setPage("game"), []);
   const { shellRef, boardAreaRef, boardSize } = useMiniAppViewport();
   const token = useRef(0);
   const strip = useRef<HTMLDivElement>(null);
   const donateRef = useRef<HTMLDivElement>(null);
   const gateRef = useRef<HTMLDivElement>(null);
+  const setupRef = useRef<HTMLDivElement>(null);
+  const pendingLevel = useRef(2);
+  const firstGame = useRef(false);
   const pendingId = useRef<string | null>(null);
   const gameId = useRef<string | null>(null);
   const bubbleRef = useRef<Bubble>(bubble);
@@ -134,6 +165,11 @@ export default function ChessGame() {
   const revision = useRef(0);
   const restartId = useRef<string | null>(null);
   const sessionCloud = useRef(false);
+  const closeGate = useCallback(() => {
+    setShowGate(false);
+    // Cancelling a blocked restart must not silently start it later from the channel button.
+    if (ready && pendingId.current) { pendingId.current = null; restartId.current = null; }
+  }, [ready]);
 
   useEffect(() => { bubbleRef.current = bubble; }, [bubble]);
 
@@ -168,14 +204,17 @@ export default function ChessGame() {
         if (typeof restored.level === "number" && restored.level >= 0 && restored.level <= 3) setLevel(restored.level);
         if (restored.bubble && typeof restored.bubble.text === "string") setBubble(restored.bubble);
       } else setBubble({ text: greetingLine() });
+      if (!restored) { firstGame.current = true; setDraftLevel(2); setShowSetup(true); return; }
+      pendingLevel.current = restored.level ?? 2;
       const result = await requestAccess("start", id);
       if (gameId.current !== id) return;
       setAccess(result);
       if (!result.allowed) { pendingId.current = id; setShowGate(true); return; }
       if (sessionCloud.current) {
-        const match = await callEndpoint<RatedMatch>("ratedGame", { action: "start", gameId: id });
+        const match = await callEndpoint<RatedMatch>("ratedGame", { action: "start", gameId: id, level: restored.level ?? 2 });
         if (gameId.current !== id) return;
         revision.current = match.revision;
+        if (typeof match.level === "number") setLevel(match.level);
         setGame({ ...match.game, complaints: restoredGame.complaints });
         if (match.bubble) setBubble(match.bubble);
       } else if (restored?.pendingAi && restoredGame.status === "playing") void runAi(restoredGame, token.current, restored.level ?? 2);
@@ -200,13 +239,13 @@ export default function ChessGame() {
   }, [game.status]);
 
   useEffect(() => {
-    if (!showDonate && !showGate) return;
-    const dialog = showGate ? gateRef.current : donateRef.current;
+    if (!showDonate && !showGate && !showSetup) return;
+    const dialog = showGate ? gateRef.current : showDonate ? donateRef.current : setupRef.current;
     const previousFocus = document.activeElement as HTMLElement | null;
     const first = dialog?.querySelector<HTMLElement>("button, a, [tabindex='0']");
     first?.focus();
     const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape") { setShowDonate(false); setShowGate(false); return; }
+      if (event.key === "Escape") { setShowDonate(false); closeGate(); if (ready) setShowSetup(false); return; }
       if (event.key !== "Tab" || !dialog) return;
       const focusable = Array.from(dialog.querySelectorAll<HTMLElement>("button:not(:disabled), a[href], [tabindex='0']"));
       if (!focusable.length) return;
@@ -216,7 +255,7 @@ export default function ChessGame() {
     };
     document.addEventListener("keydown", onKey);
     return () => { document.removeEventListener("keydown", onKey); previousFocus?.focus?.(); };
-  }, [showDonate, showGate]);
+  }, [showDonate, showGate, showSetup, ready, closeGate]);
 
   const targets = useMemo(() => selected !== null && game.status === "playing" && !thinking && ready ? legalTargets(game.board, selected, game.castle) : [], [selected, game, thinking, ready]);
   const haptic = { light: () => tg()?.HapticFeedback?.impactOccurred("light"), err: () => tg()?.HapticFeedback?.notificationOccurred("error"), ok: () => tg()?.HapticFeedback?.notificationOccurred("success") };
@@ -286,7 +325,7 @@ export default function ChessGame() {
     } catch {
       if (myToken !== token.current) return;
       try {
-        const match = await callEndpoint<RatedMatch>("ratedGame", { action: "start", gameId: id });
+        const match = await callEndpoint<RatedMatch>("ratedGame", { action: "start", gameId: id, level });
         if (myToken !== token.current) return;
         revision.current = match.revision; setGame({ ...match.game, complaints: game.complaints });
         if (match.bubble) setBubble(match.bubble);
@@ -302,8 +341,9 @@ export default function ChessGame() {
     if (piece && piece.c === "w") setSelected(i === selected ? null : i); else setSelected(null);
   }
 
-  async function finishStart(id: string) {
-    const match = sessionCloud.current ? await callEndpoint<RatedMatch>("ratedGame", { action: "start", gameId: id }) : null;
+  async function finishStart(id: string, chosenLevel: number) {
+    const match = sessionCloud.current ? await callEndpoint<RatedMatch>("ratedGame", { action: "start", gameId: id, level: chosenLevel }) : null;
+    setLevel(match?.level ?? chosenLevel); firstGame.current = false; setShowSetup(false);
     token.current++; gameId.current = id; revision.current = match?.revision ?? 0; restartId.current = null;
     setGame(match?.game ?? newGame()); setSelected(null); setThinking(false); setReady(true);
     setBubble(match?.bubble ?? { text: greetingLine(bubbleRef.current.text, true) });
@@ -313,13 +353,14 @@ export default function ChessGame() {
     if (startingRef.current) return;
     if (!ready && pendingId.current) { setShowGate(true); return; }
     startingRef.current = true; setStarting(true); setAccessError("");
-    const id = restartId.current ?? createGameId();
+    const id = restartId.current ?? (firstGame.current ? gameId.current : null) ?? createGameId();
+    pendingLevel.current = draftLevel;
     restartId.current = id;
     try {
       const result = await requestAccess("start", id);
       setAccess(result);
-      if (!result.allowed) { pendingId.current = id; setGateError(""); setShowGate(true); return; }
-      await finishStart(id);
+      if (!result.allowed) { pendingId.current = id; setShowSetup(false); setGateError(""); setShowGate(true); return; }
+      await finishStart(id, pendingLevel.current);
     } catch (error) {
       const message = error instanceof Error ? error.message : "Не удалось начать партию. Проверьте соединение и попробуйте ещё раз.";
       setAccessError(message);
@@ -357,7 +398,7 @@ export default function ChessGame() {
       const id = pendingId.current;
       const result = await requestAccess(id ? "checkAndStart" : "check", id ?? undefined);
       setAccess(result);
-      if (id && result.allowed) await finishStart(id);
+      if (id && result.allowed) await finishStart(id, pendingLevel.current);
       pendingId.current = null; setShowGate(false);
       setNotice("Доступ открыт.");
     } catch (error) { setGateError(error instanceof Error ? error.message : "Не удалось открыть доступ. Попробуйте ещё раз."); }
@@ -390,7 +431,7 @@ export default function ChessGame() {
 
   return <div ref={shellRef} className="game-shell">
     <div className="game-content">
-    <div className="top-bar"><button type="button" className="profile-button" onClick={() => setShowProfile(true)} aria-label="Открыть профиль, рейтинг, друзей и скины"><span className="profile-button-icon" aria-hidden="true">♟</span><span className="profile-button-copy"><strong>Профиль</strong><small>Рейтинг · друзья · скины</small></span><span className="profile-button-arrow" aria-hidden="true">›</span></button>
+    <div className="top-bar">
     <div ref={strip} className="move-strip hide-scroll flex w-full items-center gap-1.5 overflow-x-auto whitespace-nowrap bg-[#21201d] text-[13px] font-semibold text-[#c3c2c1]">
       {game.moves.length === 0 && <span className="text-[#7d7b79]">Ваш ход, белые</span>}
       {game.moves.map((move, i) => { if (move.side === "w") moveNum++; return <span key={i} className="flex items-center gap-1">{move.side === "w" && <span className="text-[#7d7b79]">{moveNum}.</span>}<span className={move.cheat ? "rounded bg-[#a33a32] px-1 text-white" : i === game.moves.length - 1 ? "rounded bg-[#3c3a37] px-1 text-white" : ""}>{move.san}</span></span>; })}
@@ -398,7 +439,7 @@ export default function ChessGame() {
 
       <div className="access-bar">
         <span className="access-chip"><span className={`access-dot${access?.subscribed ? " access-dot-active" : ""}`} /><span>{access?.subscribed ? "Доступ открыт" : `Бесплатно: ${Math.min(access?.gamesStarted ?? 0, 3)} / 3`}</span></span>
-        <div className="access-actions"><button type="button" className="access-link" onClick={() => { setGateError(""); setShowGate(true); }}>Канал ↗</button><button type="button" className="support-button" aria-label="Поддержать ЧитБота" title="Добровольная поддержка в Telegram Stars" onClick={() => { setDonationMessage(""); setShowDonate(true); }}><span aria-hidden="true">⭐</span><span className="support-full">Поддержать</span><span className="support-short">Stars</span></button></div>
+        <div className="access-actions"><button type="button" className="access-link" onClick={() => { setGateError(""); setShowGate(true); }}>Канал ↗</button></div>
       </div>
 
       <div className="opponent-row">
@@ -407,9 +448,12 @@ export default function ChessGame() {
         <button type="button" className="complaint-button" aria-label="Пожаловаться на ход" onClick={complain} disabled={thinking || !ready} title="Пожаловаться на последний ход бота; доска не изменится"><span aria-hidden="true">🚩</span><span className="complaint-full">Пожаловаться</span><span className="complaint-short">Жалоба</span></button>
       </div>
 
-      <div key={game.moves.length + (thinking ? "t" : "") + (bubble.complaint ? `c${game.complaints}` : "")} className={`bot-bubble ${bubble.complaint ? "pop bubble-complaint" : bubble.cheat ? "shake bubble-cheat" : "pop"}`} title={bubble.text} aria-live="polite" aria-atomic="true">
-        {bubble.complaint ? <span className="bubble-label complaint-label" title="Ход не изменён">⚖ Жалоба №{game.complaints}<span className="complaint-label-detail">: ход не изменён</span></span> : bubble.cheat && <span className="bubble-label cheat-label"><span className="cheat-label-full">🚨 Нелегальный ход: </span><span className="cheat-label-short">🚨 </span>{bubble.cheat}</span>}
-        <span className={thinking ? "animate-pulse" : ""}>{bubble.text}</span>
+      <div className="bot-dialogue">
+        <BotMascot mood={thinking ? "thinking" : game.status === "won" ? "sad" : game.status === "lost" ? "happy" : bubble.complaint ? "complaint" : bubble.cheat ? "cheat" : "idle"} />
+        <div key={game.moves.length + (thinking ? "t" : "") + (bubble.complaint ? `c${game.complaints}` : "")} className={`bot-bubble ${bubble.complaint ? "pop bubble-complaint" : bubble.cheat ? "shake bubble-cheat" : "pop"}`} title={bubble.text} aria-live="polite" aria-atomic="true">
+          {bubble.complaint ? <span className="bubble-label complaint-label" title="Ход не изменён">⚖ Жалоба №{game.complaints}<span className="complaint-label-detail">: ход не изменён</span></span> : bubble.cheat && <span className="bubble-label cheat-label"><span className="cheat-label-full">🚨 Нелегальный ход: </span><span className="cheat-label-short">🚨 </span>{bubble.cheat}</span>}
+          <span className={thinking ? "animate-pulse" : ""}>{bubble.text}</span>
+        </div>
       </div>
       <div ref={boardAreaRef} className="board-area"><div className="chess-board relative select-none overflow-hidden rounded-[4px] shadow-[0_6px_24px_rgba(0,0,0,0.5)]" style={{ width: boardSize ?? undefined, height: boardSize ?? undefined, touchAction: "manipulation" }} aria-label="Шахматная доска">
         <div className="grid h-full w-full grid-cols-8 grid-rows-8">
@@ -429,28 +473,36 @@ export default function ChessGame() {
         </div>
         <div className="pointer-events-none absolute inset-0">{game.board.map((piece, i) => piece ? <div key={piece.id} className="absolute" style={{ width: "12.5%", height: "12.5%", left: `${(i % 8) * 12.5}%`, top: `${Math.floor(i / 8) * 12.5}%`, transition: "left 0.22s ease, top 0.22s ease", zIndex: selected === i ? 3 : 2 }}><img src={`/pieces/${piece.c}${piece.t}.svg`} alt="" draggable={false} className="h-full w-full" /></div> : null)}</div>
         {game.lastCheat && game.last && <div className="pop pointer-events-none absolute z-10 grid aspect-square w-[5.5%] place-items-center rounded-full bg-[#e0483c] text-[10px] font-black leading-none text-white shadow ring-1 ring-white/70" style={{ left: `${((game.last.to % 8) + 1) * 12.5}%`, top: `${Math.floor(game.last.to / 8) * 12.5}%`, transform: "translate(-105%, 8%)" }}>!</div>}
-        {game.status !== "playing" && <div className="board-overlay pop absolute inset-0 z-20 grid place-items-center bg-black/55 p-4"><div className="game-over-card w-full max-w-[280px] overflow-hidden rounded-xl bg-[#262522] text-center shadow-2xl"><div className={`game-over-title px-4 py-4 text-xl font-extrabold ${game.status === "won" ? "bg-[#81b64c]" : game.status === "lost" ? "bg-[#a33a32]" : "bg-[#5d5b58]"}`}>{game.status === "won" ? "Вы победили! 🏆" : game.status === "lost" ? "Вы проиграли" : "Ничья"}</div><div className="game-over-body px-4 pb-4 pt-3"><p className="game-over-reason mb-3 text-sm text-[#c3c2c1]">{game.reason}</p><button type="button" onClick={() => void restart()} disabled={starting || thinking} className="game-over-button btn-green w-full rounded-lg py-3 text-base">{starting ? "Открываем…" : "Новая партия"}</button></div></div></div>}
+        {game.status !== "playing" && <div className="board-overlay pop absolute inset-0 z-20 grid place-items-center bg-black/55 p-4"><div className="game-over-card w-full max-w-[280px] overflow-hidden rounded-xl bg-[#262522] text-center shadow-2xl"><div className={`game-over-title px-4 py-4 text-xl font-extrabold ${game.status === "won" ? "bg-[#81b64c]" : game.status === "lost" ? "bg-[#a33a32]" : "bg-[#5d5b58]"}`}>{game.status === "won" ? "Вы победили! 🏆" : game.status === "lost" ? "Вы проиграли" : "Ничья"}</div><div className="game-over-body px-4 pb-4 pt-3"><p className="game-over-reason mb-3 text-sm text-[#c3c2c1]">{game.reason}</p><button type="button" onClick={() => { setDraftLevel(level); setShowSetup(true); }} disabled={starting || thinking} className="game-over-button btn-green w-full rounded-lg py-3 text-base">{starting ? "Открываем…" : "Новая партия"}</button></div></div></div>}
       </div></div>
 
       <div className="player-row">{user.photo ? <img src={user.photo} alt="" className="avatar player-avatar object-cover" /> : <div className="avatar player-avatar">{user.name.slice(0, 1).toUpperCase()}</div>}<div className="player-details"><div className="player-name truncate">{user.name}</div><Captured pieces={game.lost.b} adv={diff > 0 ? diff : 0} /></div>{game.status === "playing" && <div className="turn-badge">{!ready ? "Загрузка…" : thinking ? "Ход бота…" : "Ваш ход"}</div>}</div>
 
-      <div className="difficulty" role="group" aria-label="Наглость бота">{LEVELS.map((item, i) => <button key={item.name} type="button" onClick={() => setLevel(i)} aria-label={item.name} title={item.name} aria-pressed={level === i} className={`difficulty-option ${level === i ? "difficulty-active" : ""}`}><span aria-hidden="true">{item.icon}</span><span>{item.name}</span></button>)}</div>
-      <div className="game-actions"><button type="button" onClick={() => void resign()} disabled={game.status !== "playing" || !ready || thinking} className="btn-gray disabled:opacity-50">🏳️ Сдаться</button><button type="button" onClick={() => void restart()} disabled={starting || thinking || (!ready && !accessError && !pendingId.current)} className="btn-green disabled:opacity-50">{starting ? "Открываем…" : "♟️ Новая партия"}</button></div>
+      <div className="game-actions"><button type="button" onClick={() => void resign()} disabled={game.status !== "playing" || !ready || thinking} className="btn-gray disabled:opacity-50">🏳️ Сдаться</button><button type="button" onClick={() => { if (!ready && pendingId.current) { setShowGate(true); return; } setDraftLevel(level); setShowSetup(true); }} disabled={starting || thinking || (!ready && !accessError && !pendingId.current && !firstGame.current)} className="btn-green disabled:opacity-50">{starting ? "Открываем…" : "♟️ Новая партия"}</button></div>
+      <nav className="bottom-nav" aria-label="Навигация по приложению">{([['game','♟','Игра'],['leaderboard','♜','Рейтинг'],['friends','♞','Друзья'],['skins','◈','Скины'],['profile','●','Профиль']] as const).map(([id, icon, label]) => <button type="button" key={id} className={page === id ? 'active' : ''} aria-current={page === id ? 'page' : undefined} onClick={() => setPage(id)}><span aria-hidden="true">{icon}</span><small>{label}</small></button>)}</nav>
     </div>
     {accessError ? <div className="inline-notice" role="alert">{accessError} <button type="button" onClick={() => setInitAttempt((value) => value + 1)}>Повторить</button></div> : notice && <div className="inline-notice" role="status">{notice}</div>}
 
-    {showProfile && <ProfileModal onClose={closeProfile} onSkin={applySkin} />}
+    {page !== "game" && <ProfileModal tab={page} onClose={closeProfile} onSkin={applySkin} onSupport={() => { setDonationMessage(""); setShowDonate(true); }} />}
 
-    {showGate && <div className="modal-backdrop" onClick={(event) => { if (event.target === event.currentTarget) setShowGate(false); }}><div className="modal-card" role="dialog" aria-modal="true" aria-labelledby="gate-title" aria-describedby="gate-description" ref={gateRef}>
-      <button type="button" className="modal-close" aria-label="Закрыть" onClick={() => setShowGate(false)}>×</button>
+    {showSetup && <div className="modal-backdrop"><div className="modal-card setup-card" role="dialog" aria-modal="true" aria-labelledby="setup-title" ref={setupRef}>
+      {ready && <button type="button" className="modal-close" aria-label="Отменить" onClick={() => setShowSetup(false)}>×</button>}
+      <div className="modal-kicker"><span>♟</span> НОВАЯ ПАРТИЯ</div><h2 id="setup-title">Выберите соперника</h2>
+      <p className="modal-copy">Уровень нельзя изменить во время партии.{ready && game.status === "playing" ? " Перезапуск незавершённой рейтинговой партии засчитывается как поражение." : ""}</p>
+      <div className="setup-levels" role="group" aria-label="Уровень бота">{LEVELS.map((item, i) => <button key={item.name} type="button" onClick={() => setDraftLevel(i)} aria-pressed={draftLevel === i} className={draftLevel === i ? "active" : ""}><span aria-hidden="true">{item.icon}</span>{item.name}</button>)}</div>
+      <button type="button" className="modal-primary" disabled={starting} onClick={() => void restart()}>{starting ? "Открываем…" : "Начать партию"}</button>
+      {ready && <button type="button" className="modal-dismiss" onClick={() => setShowSetup(false)}>Продолжить текущую</button>}
+    </div></div>}
+
+    {showGate && <div className="modal-backdrop" onClick={(event) => { if (event.target === event.currentTarget) closeGate(); }}><div className="modal-card gate-card" role="dialog" aria-modal="true" aria-labelledby="gate-title" aria-describedby="gate-description" ref={gateRef}>
+      <button type="button" className="modal-close" aria-label="Закрыть" onClick={closeGate}>×</button>
       <div className="modal-kicker"><span>♟</span> ШАХМАТЫ × TELEGRAM</div><h2 id="gate-title">Подписка на канал</h2>
       <p id="gate-description" className="modal-copy">Первые три партии бесплатны. Для продолжения подпишитесь на наш канал и подтвердите это кнопкой ниже.</p>
       <div className="channel-card"><span>♟</span><span><strong>ЧитБот · шахматный хаос</strong><small>@chessagainstai</small></span></div>
       <button type="button" className="modal-primary" onClick={() => openExternal(CHANNEL_URL)}>Открыть канал ↗</button>
       <button type="button" className="modal-secondary" disabled={checking} onClick={() => void confirmSubscription()}>{checking ? "Открываем…" : "Я подписался — продолжить"}</button>
-      <p className="modal-status">Подтверждение работает автоматически, реальная подписка не проверяется.</p>
       {gateError && <p className="modal-status" role="alert">{gateError}</p>}
-      <button type="button" className="modal-dismiss" onClick={() => setShowGate(false)}>Не сейчас</button>
+      <button type="button" className="modal-dismiss" onClick={closeGate}>Не сейчас</button>
     </div></div>}
 
     {showDonate && <div className="modal-backdrop" onClick={(event) => { if (event.target === event.currentTarget) setShowDonate(false); }}><div className="modal-card donation-card" role="dialog" aria-modal="true" aria-labelledby="donate-title" aria-describedby="donate-description" ref={donateRef}>
