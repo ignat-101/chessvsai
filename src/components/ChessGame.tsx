@@ -19,7 +19,7 @@ interface GameState {
 }
 interface Bubble { text: string; cheat?: string; cheatCode?: string; complaint?: boolean; }
 interface Session { gameId: string; game: GameState; level: number; bubble?: Bubble; pendingAi?: boolean; }
-interface RatedMatch { gameId: string; game: GameState; revision: number; bubble: Bubble | null; level?: number; }
+interface RatedMatch { gameId: string; game: GameState; revision: number; bubble: Bubble | null; level?: number; animation?: { player: GameState; actions: GameState[] }; }
 
 const FIG: Record<Kind, string> = { K: "♔", Q: "♕", R: "♖", B: "♗", N: "♘", P: "" };
 const PIECE_NAMES: Record<Kind, string> = { K: "король", Q: "ферзь", R: "ладья", B: "слон", N: "конь", P: "пешка" };
@@ -289,7 +289,7 @@ export default function ChessGame() {
       next = applyAction(next, result.actions[i], result.cheat ?? undefined);
       setGame(next);
     }
-    await sleep(300);
+    await sleep(500);
     if (token.current !== myToken) return;
     setGame(judgeAfterAi(next)); setThinking(false);
   }
@@ -313,15 +313,34 @@ export default function ChessGame() {
     const id = gameId.current;
     if (!id || thinking) return;
     const myToken = token.current;
+    const started = Date.now();
+    const reduceMotion = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false;
     setThinking(true); setSelected(null); haptic.light();
+    // Show the player's legal move immediately; the server still decides the result.
+    setGame(doMove(game, from, to));
     setBubble({ text: thinkingLine(bubbleRef.current.text) });
     try {
       const match = await callEndpoint<RatedMatch>("ratedGame", { action: "move", gameId: id, revision: revision.current, from, to, level, previous: bubbleRef.current.text });
       if (myToken !== token.current) return;
       revision.current = match.revision;
+      if (!reduceMotion) {
+        // Keep the player's and bot's positions in separate renders even on a fast connection.
+        await sleep(Math.max(0, 480 - (Date.now() - started)));
+        if (myToken !== token.current) return;
+        if (match.animation?.player) setGame({ ...match.animation.player, complaints: game.complaints });
+        await sleep(260);
+        if (myToken !== token.current) return;
+        if (match.bubble) setBubble(match.bubble);
+        if (match.bubble?.cheat) haptic.err(); else if (match.animation?.actions.length) haptic.light();
+        for (const frame of match.animation?.actions ?? []) {
+          setGame({ ...frame, complaints: game.complaints });
+          await sleep(620);
+          if (myToken !== token.current) return;
+        }
+      } else if (match.bubble) setBubble(match.bubble);
+      // The final board, outcome and rating are always taken from the server.
       setGame({ ...match.game, complaints: game.complaints });
       if (match.bubble) setBubble(match.bubble);
-      if (match.bubble?.cheat) haptic.err();
     } catch {
       if (myToken !== token.current) return;
       try {
@@ -471,7 +490,7 @@ export default function ChessGame() {
             </div>;
           })}
         </div>
-        <div className="pointer-events-none absolute inset-0">{game.board.map((piece, i) => piece ? <div key={piece.id} className="absolute" style={{ width: "12.5%", height: "12.5%", left: `${(i % 8) * 12.5}%`, top: `${Math.floor(i / 8) * 12.5}%`, transition: "left 0.22s ease, top 0.22s ease", zIndex: selected === i ? 3 : 2 }}><img src={`/pieces/${piece.c}${piece.t}.svg`} alt="" draggable={false} className="h-full w-full" /></div> : null)}</div>
+        <div className="pointer-events-none absolute inset-0">{game.board.map((piece, i) => piece ? <div key={piece.id} data-piece-id={piece.id} className="piece-position absolute" style={{ width: "12.5%", height: "12.5%", left: `${(i % 8) * 12.5}%`, top: `${Math.floor(i / 8) * 12.5}%`, zIndex: selected === i || game.last?.to === i ? 3 : 2 }}><img key={game.last?.to === i ? game.moves.length : 0} src={`/pieces/${piece.c}${piece.t}.svg`} alt="" draggable={false} className={`h-full w-full${game.last?.to === i ? " piece-hop" : ""}`} /></div> : null)}</div>
         {game.lastCheat && game.last && <div className="pop pointer-events-none absolute z-10 grid aspect-square w-[5.5%] place-items-center rounded-full bg-[#e0483c] text-[10px] font-black leading-none text-white shadow ring-1 ring-white/70" style={{ left: `${((game.last.to % 8) + 1) * 12.5}%`, top: `${Math.floor(game.last.to / 8) * 12.5}%`, transform: "translate(-105%, 8%)" }}>!</div>}
         {game.status !== "playing" && <div className="board-overlay pop absolute inset-0 z-20 grid place-items-center bg-black/55 p-4"><div className="game-over-card w-full max-w-[280px] overflow-hidden rounded-xl bg-[#262522] text-center shadow-2xl"><div className={`game-over-title px-4 py-4 text-xl font-extrabold ${game.status === "won" ? "bg-[#81b64c]" : game.status === "lost" ? "bg-[#a33a32]" : "bg-[#5d5b58]"}`}>{game.status === "won" ? "Вы победили! 🏆" : game.status === "lost" ? "Вы проиграли" : "Ничья"}</div><div className="game-over-body px-4 pb-4 pt-3"><p className="game-over-reason mb-3 text-sm text-[#c3c2c1]">{game.reason}</p><button type="button" onClick={() => { setDraftLevel(level); setShowSetup(true); }} disabled={starting || thinking} className="game-over-button btn-green w-full rounded-lg py-3 text-base">{starting ? "Открываем…" : "Новая партия"}</button></div></div></div>}
       </div></div>

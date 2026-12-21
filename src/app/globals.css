@@ -362,3 +362,9 @@ html, body { background: #222320; }
 .game-shell[data-ultra="true"] .setup-card .modal-primary { min-height: 34px; margin-top: 5px; }
 .game-shell[data-cramped="true"] .setup-card .modal-copy { display: none; }
 .game-shell[data-ultra="true"]:not([data-landscape="true"]) .game-content { --history-h: 26px; --access-h: 24px; --opponent-h: 26px; --bubble-h: 36px; --player-h: 26px; --actions-h: 36px; --game-gap: 1px; }
+
+/* Stable piece IDs allow both local and server-authoritative moves to glide across the board. */
+.piece-position { transition: left .46s cubic-bezier(.25,.8,.25,1), top .46s cubic-bezier(.25,.8,.25,1); }
+.piece-hop { animation: piece-hop .46s ease-in-out; }
+@keyframes piece-hop { 0%, 100% { transform: translateY(0) scale(1); } 45% { transform: translateY(-12%) scale(1.08); } }
+@media (prefers-reduced-motion: reduce) { .piece-position { transition: none; } .piece-hop { animation: none; } }

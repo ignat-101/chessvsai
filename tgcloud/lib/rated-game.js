@@ -54,6 +54,8 @@ export async function startRated(userId, gameId, level = 2) {
 }
 export async function moveRated(userId, gameId, revision, from, to, level, previous) {
   if (!Number.isInteger(from) || !Number.isInteger(to) || from < 0 || from > 63 || to < 0 || to > 63 || !Number.isInteger(revision) || !Number.isInteger(level) || level < 0 || level > 3) throw new EndpointError('Некорректный ход.', { code: 'INVALID_MOVE' });
+  // These snapshots describe only this response; authoritative state is committed atomically.
+  let animation = null;
   const profile = await updateProfile(userId, (p) => {
     const match = p.match;
     if (!match || match.gameId !== gameId) throw new EndpointError('Партия не найдена.', { code: 'GAME_NOT_FOUND' });
@@ -62,6 +64,7 @@ export async function moveRated(userId, gameId, revision, from, to, level, previ
     if (kingIndex(game.board, 'w') < 0 || kingIndex(game.board, 'b') < 0) throw new EndpointError('Некорректная позиция. Начните новую партию.', { code: 'INVALID_BOARD' });
     if (game.status !== 'playing' || game.board[from]?.c !== 'w' || !legalTargets(game.board, from, game.castle).includes(to)) throw new EndpointError('Недопустимый ход.', { code: 'INVALID_MOVE' });
     let next = doMove(game, from, to); let bubble = null;
+    animation = { player: next, actions: [] };
     if (!hasLegalMove(next.board, 'b')) next = inCheck(next.board, 'b') ? { ...next, status: 'won', reason: 'Мат боту' } : { ...next, status: 'draw', reason: 'Пат' };
     else {
       const ai = computeAiMove(next.board, match.level ?? level, next.moves.length, typeof previous === 'string' ? previous.slice(0, 300) : '');
@@ -69,13 +72,16 @@ export async function moveRated(userId, gameId, revision, from, to, level, previ
       if (ai.end) next = { ...next, status: ai.end === 'mate' ? 'won' : 'draw', reason: ai.end === 'mate' ? 'Мат боту' : 'Пат' };
       else {
         next.lastAi = ai.actions.length ? { cheat: ai.cheat, ...(ai.cheatCode ? { cheatCode: ai.cheatCode } : {}), move: next.moves.length + 1 } : next.lastAi;
-        for (const action of ai.actions) next = doAction(next, action, ai.cheat ?? undefined);
+        for (const action of ai.actions) {
+          next = doAction(next, action, ai.cheat ?? undefined);
+          animation.actions.push(next);
+        }
         next = judge(next);
       }
     }
     score(p, next); p.match = { ...match, game: next, revision: revision + 1, bubble, level: match.level ?? level }; return p;
   });
-  return profile.match;
+  return { ...profile.match, animation };
 }
 export async function resignRated(userId, gameId, revision) {
   const profile = await updateProfile(userId, (p) => {
