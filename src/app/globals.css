@@ -368,3 +368,59 @@ html, body { background: #222320; }
 .piece-hop { animation: piece-hop .46s ease-in-out; }
 @keyframes piece-hop { 0%, 100% { transform: translateY(0) scale(1); } 45% { transform: translateY(-12%) scale(1.08); } }
 @media (prefers-reduced-motion: reduce) { .piece-position { transition: none; } .piece-hop { animation: none; } }
+
+.setup-modes { display: flex; gap: 6px; margin: 8px 0; }
+.setup-modes button { flex: 1; border: 1px solid #555a50; border-radius: 8px; padding: 8px 5px; color: #e8e9e4; font-size: 12px; font-weight: 700; }
+.setup-modes button[aria-pressed="true"] { border-color: #c6f35c; background: #35462a; color: #c6f35c; }
+.chaos-rules { color: #d9e3d1; font-size: 12px; line-height: 1.3; margin: 6px 0; }
+.chaos-card { flex: 0 0 auto; display: flex; align-items: center; justify-content: center; gap: 8px; min-height: 25px; padding: 2px 6px; color: #e5f8bc; background: #39452d; border-radius: 5px; font-size: 11px; line-height: 1.2; }
+.chaos-card span { color: #cbd3c4; }
+.chaos-card strong { border: 1px solid #ffffff88; border-radius: 5px; padding: 2px 7px; color: white; background: #448a55; white-space: nowrap; }
+.chaos-card--double strong { background: #d5473f; }
+.chaos-card--skip strong { background: #3877b8; }
+.chaos-card--wild strong { background: #8a54a5; }
+.chaos-info { width: 100%; }
+.chaos-card { justify-content: flex-start; gap: 5px; min-height: 0; padding: 1px 3px; font-size: 11px; }
+.chaos-card strong { padding: 1px 5px; }
+.chaos-card--four strong { background: #b52c38; }
+.chaos-card--reverse strong { background: #bc822c; }
+.chaos-help { margin-left: auto; width: 22px; height: 22px; flex: 0 0 22px; border: 1px solid #a7b998; border-radius: 50%; color: white; font-weight: bold; }
+.chaos-detail { color: #e6e5dc; font-size: 10px; line-height: 1.2; padding: 2px 3px; }
+.chaos-rules-modal p { color: #d8ded3; font-size: 13px; line-height: 1.35; margin: 8px 0; }
+@media (max-height: 550px) { .chaos-rules-modal p { font-size: 11px; margin: 4px 0; } }
+/* Keep the current effect, cards and next action visible without a separate panel. */
+.game-shell .game-content--chaos { --bubble-h: 108px; }
+.game-shell[data-compact="true"] .game-content--chaos { --bubble-h: 96px; }
+.game-shell[data-tiny="true"]:not([data-landscape="true"]) .game-content--chaos { --bubble-h: 89px; }
+.game-shell[data-ultra="true"]:not([data-landscape="true"]) .game-content--chaos { --bubble-h: 78px; }
+.game-content--chaos .bot-dialogue .bot-bubble { padding: 4px 6px; }
+.game-content--chaos .bot-mascot { flex-basis: 44px; width: 44px; }
+.chaos-card { line-height: 1.15; }
+.chaos-card > span { color: #eef4e8; }
+.chaos-meta, .chaos-prompt, .chaos-detail { font-size: 11px; line-height: 1.2; padding: 2px 3px; }
+.chaos-meta { color: #e4e8df; }
+.chaos-prompt { color: #c6f35c; font-weight: 700; }
+.chaos-detail { color: #fff0bb; }
+.chaos-intro { padding: 8px 10px; margin: 6px 0; border-radius: 8px; background: #303c2d; color: #e4ecdf; font-size: 12px; line-height: 1.3; }
+.chaos-intro p { margin: 2px 0 5px; }
+.chaos-intro button { color: #d5fa8b; font-weight: 800; text-decoration: underline; }
+.chaos-intro small { display: block; margin-top: 5px; color: #b6c2af; }
+.chaos-steps p { padding-left: 8px; border-left: 2px solid #749650; }
+.chaos-steps p b:first-child { color: #d3fa91; }
+.chaos-steps .chaos-example { padding: 6px 8px; border: 0; border-radius: 6px; background: #384732; }
+@media (max-height: 550px) { .chaos-meta, .chaos-prompt, .chaos-detail { font-size: 10px; padding: 1px 2px; } }
+.game-shell[data-compact="true"] .game-content--chaos { --bubble-h: 105px; }
+.game-shell[data-tiny="true"]:not([data-landscape="true"]) .game-content--chaos { --bubble-h: 100px; }
+.game-shell[data-ultra="true"]:not([data-landscape="true"]) .game-content--chaos { --bubble-h: 86px; }
+.game-content--chaos .chaos-meta, .game-content--chaos .chaos-prompt, .game-content--chaos .chaos-detail { font-size: 10px; padding: 1px 2px; line-height: 1.15; }
+.chaos-card--salvo strong { background: #176a91; }
+.chaos-impact { position: absolute; z-index: 15; width: 12.5%; height: 12.5%; pointer-events: none; display: grid; place-items: center; }
+.chaos-impact span { display: grid; place-items: center; width: 84%; height: 84%; border-radius: 50%; background: #15292cd9; border: 2px solid #fff9; box-shadow: 0 0 15px #fff8; font-size: clamp(18px, 5vw, 38px); line-height: 1; animation: chaos-burst .7s ease-out both; }
+.chaos-impact--aim span, .chaos-impact--salvo-aim span { color: #fff; border-color: #ffda5e; background: #bd4136bb; animation: chaos-aim .65s ease-in-out infinite alternate; }
+.chaos-impact--block span { background: #2765aadd; }
+.chaos-impact--splash span { background: #2689b4dd; }
+@keyframes chaos-aim { from { transform: scale(.65); opacity: .75; } to { transform: scale(1); opacity: 1; } }
+@keyframes chaos-burst { from { transform: scale(.4); opacity: .4; } 45% { transform: scale(1.15); opacity: 1; } to { transform: scale(1); opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { .chaos-impact span { animation: none; } }
+.setup-error { margin: 8px 0; padding: 8px; border-radius: 7px; background: #542e29; color: #ffe0d8; font-size: 12px; line-height: 1.3; }
+.inline-notice button + button { margin-left: 7px; }

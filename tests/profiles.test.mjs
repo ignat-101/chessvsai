@@ -80,3 +80,21 @@ test('rated difficulty is chosen at game start and cannot change during moves or
  match=await rated({action:'move',gameId,revision:0,from:52,to:36,level:3},ctx(32));
  assert.equal(match.level,0);assert.equal(match.bubble?.cheat,undefined);
 });
+
+test('current match recovers a stale device without starting or scoring a new game', async () => {
+ sdk.reset();
+ await assert.rejects(rated({action:'current'}, {}));
+ assert.equal(await rated({action:'current'},ctx(81)), null);
+ await start(81,81);
+ const latest = await start(81,82);
+ await assert.rejects(rated({action:'start',gameId:gid(81)},ctx(81)), e => e.parameters.code === 'GAME_REUSED');
+ const before = await sdk.kv.get('chess:profile:81');
+ const accessBefore = await sdk.kv.get('chess:access:81');
+ const recovered = await rated({action:'current', gameId:gid(81)},ctx(81));
+ assert.equal(recovered.gameId, latest.gameId);
+ assert.equal(recovered.revision, 0);
+ assert.deepEqual(await sdk.kv.get('chess:profile:81'), before);
+ assert.deepEqual(await sdk.kv.get('chess:access:81'), accessBefore);
+ assert.equal(await rated({action:'current'},ctx(82)), null);
+ assert.equal((await profile({},ctx(81))).profile.lost, 1);
+});

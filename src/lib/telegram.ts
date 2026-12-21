@@ -45,6 +45,15 @@ export async function waitForTelegramBridge(): Promise<void> {
   if (!cloudAvailable()) throw new Error('Не удалось подключиться к Telegram. Откройте игру из бота и обновите Telegram.');
 }
 
+export class EndpointCallError extends Error {
+  readonly code?: string;
+  constructor(error: ServerlessError) {
+    super(error.message || 'Ошибка Telegram. Попробуйте снова.');
+    this.name = 'EndpointCallError';
+    this.code = error.parameters?.code;
+  }
+}
+
 export function callEndpoint<T>(name: string, input: Record<string, unknown>): Promise<T> {
   const webApp = tg();
   if (!webApp?.Serverless?.call || webApp.initDataUnsafe?.user?.id == null) return Promise.reject(new Error('Не удалось подключиться к Telegram. Откройте игру из бота и обновите Telegram.'));
@@ -55,7 +64,7 @@ export function callEndpoint<T>(name: string, input: Record<string, unknown>): P
       webApp.Serverless!.call<T>(name, input, (error, result) => {
         if (settled) return;
         settled = true; clearTimeout(timer);
-        if (error) { reject(new Error(error.message || 'Ошибка Telegram. Попробуйте снова.')); return; }
+        if (error) { reject(new EndpointCallError(error)); return; }
         if (result === undefined) { reject(new Error('Telegram не вернул ответ. Попробуйте снова.')); return; }
         resolve(result);
       });
