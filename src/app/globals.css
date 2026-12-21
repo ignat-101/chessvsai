@@ -269,3 +269,96 @@ html, body { background: #222320; }
 .profile-person, .skin-row { border: 1px solid #3e493b; background: #30362e; }
 .friend-avatar { display: grid; flex: 0 0 34px; width: 34px; height: 34px; place-items: center; border-radius: 7px; background: #596d4e; color: #fff; font-weight: 800; }
 .friend-form input { background: #1f241f; border-color: #505d4b; }
+
+/* ЧитБот из мультфильма реагирует на события настоящей партии. */
+.bot-dialogue { grid-area: bubble; display: flex; min-width: 0; min-height: 0; align-items: stretch; gap: 6px; }
+.bot-dialogue .bot-bubble { flex: 1 1 auto; width: 0; height: 100%; }
+.bot-mascot { display: grid; flex: 0 0 64px; width: 64px; min-height: 0; place-items: center; overflow: hidden; border: 1px solid #4b5d47; border-radius: 9px; background: radial-gradient(circle at 50% 35%, #354b31, #202a20); }
+.bot-mascot svg { display: block; width: min(100%, 60px); height: 100%; max-height: 66px; overflow: visible; animation: bot-float 3s ease-in-out infinite; }
+.bot-eyes { transform-origin: 50% 40%; animation: bot-blink 5s ease-in-out infinite; }
+.bot-mascot--thinking .bot-signal { animation: bot-signal .7s ease-in-out infinite alternate; }
+.bot-mascot--thinking svg { animation: bot-think .65s ease-in-out infinite alternate; }
+.bot-mascot--cheat { border-color: #a95b49; background: radial-gradient(circle at 50% 40%, #543e2c, #2e2923); }
+.bot-mascot--cheat .bot-signal, .bot-mascot--complaint .bot-signal { fill: #ffb46c; }
+.bot-mascot--complaint .bot-arm-right, .bot-mascot--happy .bot-arm-right { transform-origin: 77px 84px; animation: bot-wave .8s ease-in-out infinite alternate; }
+.bot-mascot--sad svg { transform: rotate(-7deg); animation: none; }
+@keyframes bot-float { 0%, 100% { transform: translateY(1px); } 50% { transform: translateY(-2px); } }
+@keyframes bot-blink { 0%, 44%, 48%, 100% { transform: scaleY(1); } 46% { transform: scaleY(.1); } }
+@keyframes bot-signal { from { opacity: .45; } to { opacity: 1; filter: drop-shadow(0 0 4px #c6f35c); } }
+@keyframes bot-think { from { transform: rotate(-4deg); } to { transform: rotate(4deg); } }
+@keyframes bot-wave { from { transform: rotate(-8deg); } to { transform: rotate(-30deg); } }
+.game-shell[data-compact="true"] .bot-mascot { flex-basis: 54px; width: 54px; }
+.game-shell[data-tiny="true"] .bot-mascot { flex-basis: 46px; width: 46px; }
+.game-shell[data-landscape="true"] .bot-mascot { flex-basis: 52px; width: 52px; }
+@media (prefers-reduced-motion: reduce) { .bot-mascot svg, .bot-eyes, .bot-signal, .bot-arm { animation: none !important; } }
+
+/* The Telegram viewport can be much smaller than the browser window after safe areas. */
+.player-name > span:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.level-badge, .turn-badge { overflow: hidden; text-overflow: ellipsis; }
+.access-chip { overflow: hidden; }
+.access-chip > span:last-child { overflow: hidden; text-overflow: ellipsis; }
+.game-shell[data-ultra="true"] .game-content { --history-h: 26px; --access-h: 24px; --opponent-h: 26px; --bubble-h: 36px; --player-h: 26px; --difficulty-h: 30px; --actions-h: 36px; --game-gap: 1px; }
+.game-shell[data-ultra="true"] .bot-mascot { width: 36px; flex-basis: 36px; }
+.game-shell[data-ultra="true"] .bot-dialogue { gap: 4px; }
+.game-shell[data-ultra="true"] .bot-bubble { padding: 3px 6px; font-size: 10px; line-height: 1.25; }
+.game-shell[data-ultra="true"] .avatar { width: 24px; height: 24px; flex-basis: 24px; }
+.game-shell[data-ultra="true"] .captured-pieces { display: none; }
+.game-shell[data-ultra="true"] .support-full, .game-shell[data-ultra="true"] .complaint-full { display: none; }
+.game-shell[data-ultra="true"] .support-short, .game-shell[data-ultra="true"] .complaint-short { display: inline; }
+.game-shell[data-ultra="true"] .complaint-button { min-height: 24px; }
+.game-shell[data-ultra="true"] .access-link, .game-shell[data-ultra="true"] .support-button { min-height: 24px; }
+.game-shell[data-ultra="true"] .difficulty-option { font-size: 9px; gap: 2px; }
+.game-shell[data-ultra="true"] .difficulty-option > span:first-child { font-size: 12px; }
+.game-shell[data-ultra="true"] .game-actions button { font-size: 11px; }
+.game-shell[data-ultra="true"][data-landscape="true"] .game-content {
+  grid-template-columns: minmax(0, 1fr) clamp(150px, 34vw, 260px);
+  grid-template-rows: 26px 22px 26px minmax(26px, 1fr) 26px 30px 36px;
+  grid-template-areas: "history history" "board access" "board opponent" "board bubble" "board player" "board difficulty" "board actions";
+  column-gap: 6px; row-gap: 1px;
+}
+.game-shell[data-ultra="true"][data-landscape="true"] .bot-mascot { flex-basis: 36px; width: 36px; }
+.game-shell[data-cramped="true"] { align-items: flex-start; overflow-y: auto; touch-action: pan-y; }
+.game-shell[data-cramped="true"] .game-content { min-height: 300px; flex: 0 0 auto; }
+.game-shell[data-cramped="true"][data-landscape="true"] .game-content { min-height: 230px; }
+.game-shell[data-ultra="true"] .gate-card .modal-kicker { display: none; }
+.game-shell[data-ultra="true"] .gate-card { padding: 12px 16px; }
+.game-shell[data-ultra="true"] .gate-card h2 { margin-bottom: 5px; font-size: 18px; }
+.game-shell[data-ultra="true"] .gate-card .modal-copy { margin-bottom: 6px; font-size: 11px; }
+.game-shell[data-ultra="true"] .gate-card .channel-card { margin-bottom: 5px; padding: 5px 8px; }
+.game-shell[data-ultra="true"] .gate-card .modal-primary,
+.game-shell[data-ultra="true"] .gate-card .modal-secondary { min-height: 34px; margin-top: 5px; }
+.game-shell[data-cramped="true"] .game-content { min-height: 360px; }
+.game-shell[data-cramped="true"][data-landscape="true"] .game-content { min-height: 260px; }
+.game-shell[data-cramped="true"] .gate-card .channel-card { display: none; }
+.game-shell[data-cramped="true"] .gate-card .modal-copy { margin-bottom: 4px; }
+.game-shell[data-cramped="true"] .gate-card .modal-dismiss { margin-top: 3px; }
+
+/* Persistent bottom navigation replaces the in-game level selector. */
+.game-content { --nav-h: 48px; grid-template-rows: var(--history-h) var(--access-h) var(--opponent-h) var(--bubble-h) minmax(0, 1fr) var(--player-h) var(--actions-h) var(--nav-h); grid-template-areas: "history" "access" "opponent" "bubble" "board" "player" "actions" "nav"; }
+.game-shell[data-landscape="true"] .game-content { grid-template-rows: 30px 24px 30px minmax(32px, 1fr) 0px 28px 36px 46px; grid-template-areas: "history history" "board access" "board opponent" "board bubble" "board ." "board player" "board actions" "nav nav"; }
+.game-shell[data-ultra="true"] .game-content { --nav-h: 42px; }
+.game-shell[data-ultra="true"][data-landscape="true"] .game-content { grid-template-rows: 26px 22px 26px minmax(26px, 1fr) 0px 26px 36px 42px; grid-template-areas: "history history" "board access" "board opponent" "board bubble" "board ." "board player" "board actions" "nav nav"; }
+.bottom-nav { position: fixed; z-index: 55; left: var(--safe-left); right: var(--safe-right); bottom: calc(100dvh - var(--app-height, 100dvh) + var(--safe-bottom)); display: grid; grid-template-columns: repeat(5,minmax(0,1fr)); width: min(calc(100% - var(--safe-left) - var(--safe-right)), 520px); height: var(--nav-h, 48px); margin: auto; padding: 2px 4px; border: 1px solid #465343; border-radius: 11px 11px 0 0; background: #202720; box-shadow: 0 -4px 18px #0004; }
+.bottom-nav button { display: grid; min-width: 0; align-content: center; justify-items: center; gap: 1px; border-radius: 7px; color: #aeb9aa; line-height: 1; }
+.bottom-nav button > span { font-size: 17px; line-height: 1; }
+.bottom-nav button small { font-size: 9px; font-weight: 700; white-space: nowrap; }
+.bottom-nav button.active { background: #394d34; color: #c6f35c; }
+.bottom-nav button:focus-visible, .setup-levels button:focus-visible { outline: 2px solid #f4c268; outline-offset: -2px; }
+.profile-screen { position: fixed; z-index: 50; top: var(--safe-top); left: var(--safe-left); right: var(--safe-right); bottom: calc(100dvh - var(--app-height, 100dvh) + var(--safe-bottom) + var(--nav-h, 48px)); display: flex; justify-content: center; align-items: flex-start; overflow: hidden; padding: 8px; background: #171d18; }
+.profile-screen .profile-modal { width: min(100%, 520px); height: 100%; max-height: 100%; border-radius: 12px; box-shadow: none; }
+.profile-support { display: block; width: 100%; margin-top: 16px; padding: 11px; border: 1px solid #77643e; border-radius: 8px; color: #f0c678; background: #373227; font-weight: 800; font-size: 12px; }
+.setup-levels { display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); gap: 5px; margin: 10px 0; }
+.setup-levels button { display: grid; justify-items: center; gap: 4px; padding: 9px 2px; border: 1px solid #4b5946; border-radius: 8px; background: #30382e; color: #c7d0c3; font-size: 10px; font-weight: 800; }
+.setup-levels button span { font-size: 20px; line-height: 1; }
+.setup-levels button.active { border-color: #c6f35c; background: #5c8242; color: #fff; }
+.game-shell .modal-backdrop { z-index: 70; }
+.game-shell[data-ultra="true"] .setup-card { padding: 12px 16px; }
+.game-shell[data-ultra="true"] .setup-card .modal-kicker { display: none; }
+.game-shell[data-ultra="true"] .setup-card h2 { margin-bottom: 4px; font-size: 18px; }
+.game-shell[data-ultra="true"] .setup-card .modal-copy { margin-bottom: 5px; font-size: 11px; }
+.game-shell[data-ultra="true"] .setup-levels { margin: 5px 0; }
+.game-shell[data-ultra="true"] .setup-levels button { padding: 5px 1px; }
+.game-shell[data-ultra="true"] .setup-levels button span { font-size: 15px; }
+.game-shell[data-ultra="true"] .setup-card .modal-primary { min-height: 34px; margin-top: 5px; }
+.game-shell[data-cramped="true"] .setup-card .modal-copy { display: none; }
+.game-shell[data-ultra="true"]:not([data-landscape="true"]) .game-content { --history-h: 26px; --access-h: 24px; --opponent-h: 26px; --bubble-h: 36px; --player-h: 26px; --actions-h: 36px; --game-gap: 1px; }

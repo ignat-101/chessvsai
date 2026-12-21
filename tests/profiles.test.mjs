@@ -37,17 +37,17 @@ test('friend requests require a second player to accept', async () => {
 test('paid skin requires valid Telegram payment; purchase is idempotent and cannot be equipped early', async () => {
  sdk.reset();await profile({},ctx(21));await assert.rejects(profile({action:'equip',skinId:'ocean'},ctx(21)));
  await profile({action:'invoice',skinId:'ocean'},ctx(21));const inv=sdk.calls.find(x=>x.method==='createInvoiceLink').params;
- assert.equal(inv.currency,'XTR');assert.equal(inv.prices[0].amount,75);
+ assert.equal(inv.currency,'XTR');assert.equal(inv.prices[0].amount,10);
  await checkout({id:'bad',from:{id:21},invoice_payload:inv.payload,currency:'XTR',total_amount:1});assert.equal(sdk.calls.at(-1).params.ok,false);
- await checkout({id:'good',from:{id:21},invoice_payload:inv.payload,currency:'XTR',total_amount:75});assert.equal(sdk.calls.at(-1).params.ok,true);
- await checkout({id:'other',from:{id:21},invoice_payload:inv.payload,currency:'XTR',total_amount:75});assert.equal(sdk.calls.at(-1).params.ok,false);
- const payment={from:{id:21},chat:{id:21},successful_payment:{invoice_payload:inv.payload,currency:'XTR',total_amount:75,telegram_payment_charge_id:'charge21'}};
+ await checkout({id:'good',from:{id:21},invoice_payload:inv.payload,currency:'XTR',total_amount:10});assert.equal(sdk.calls.at(-1).params.ok,true);
+ await checkout({id:'other',from:{id:21},invoice_payload:inv.payload,currency:'XTR',total_amount:10});assert.equal(sdk.calls.at(-1).params.ok,false);
+ const payment={from:{id:21},chat:{id:21},successful_payment:{invoice_payload:inv.payload,currency:'XTR',total_amount:10,telegram_payment_charge_id:'charge21'}};
  await message(payment);await message(payment);const state=await profile({action:'equip',skinId:'ocean'},ctx(21));assert.equal(state.profile.skin,'ocean');assert.equal(state.owned.filter(x=>x==='ocean').length,1);
 });
 test('skin refunds revoke entitlement and duplicate payment events do not restore it', async () => {
  sdk.reset();await profile({},ctx(22));await profile({action:'invoice',skinId:'ocean'},ctx(22));
  const inv=sdk.calls.find(x=>x.method==='createInvoiceLink').params;
- const paid={from:{id:22},chat:{id:22},successful_payment:{invoice_payload:inv.payload,currency:'XTR',total_amount:75,telegram_payment_charge_id:'charge-refund'}};
+ const paid={from:{id:22},chat:{id:22},successful_payment:{invoice_payload:inv.payload,currency:'XTR',total_amount:10,telegram_payment_charge_id:'charge-refund'}};
  await message(paid);await profile({action:'equip',skinId:'ocean'},ctx(22));
  await message({from:{id:22},chat:{id:22},refunded_payment:paid.successful_payment});
  const state=await profile({},ctx(22));assert.equal(state.profile.skin,'classic');assert.equal(state.owned.includes('ocean'),false);
@@ -59,4 +59,24 @@ test('simultaneous moves and forged outcomes cannot count multiple results', asy
  const results=await Promise.allSettled(Array.from({length:5},()=>rated(input,ctx(23))));
  assert.equal(results.filter(x=>x.status==='fulfilled').length,1);
  const state=await profile({},ctx(23));assert.equal(state.profile.rating,1000);assert.equal(state.profile.won,0);
+});
+test('cosmetics cost 10–50 Stars; old settled charges and refunds remain recognized', async () => {
+ sdk.reset();const state=await profile({},ctx(31));
+ assert.deepEqual(state.skins.filter(s=>s.stars>0).map(s=>s.stars),[10,25,50]);
+ await profile({action:'invoice',skinId:'royal'},ctx(31));
+ const invoice=sdk.calls.find(x=>x.method==='createInvoiceLink').params;
+ assert.equal(invoice.prices[0].amount,25);
+ await checkout({id:'stale',from:{id:31},invoice_payload:invoice.payload,currency:'XTR',total_amount:125});
+ assert.equal(sdk.calls.at(-1).params.ok,false);
+ const old={from:{id:31},chat:{id:31},successful_payment:{invoice_payload:invoice.payload,currency:'XTR',total_amount:125,telegram_payment_charge_id:'old-charge'}};
+ await message(old);assert.ok((await profile({},ctx(31))).owned.includes('royal'));
+ await message({from:{id:31},chat:{id:31},refunded_payment:old.successful_payment});
+ assert.equal((await profile({},ctx(31))).owned.includes('royal'),false);
+});
+test('rated difficulty is chosen at game start and cannot change during moves or resume', async () => {
+ sdk.reset();const gameId=gid(501);await access({action:'start',gameId},ctx(32));
+ let match=await rated({action:'start',gameId,level:0},ctx(32));assert.equal(match.level,0);
+ match=await rated({action:'start',gameId,level:3},ctx(32));assert.equal(match.level,0);
+ match=await rated({action:'move',gameId,revision:0,from:52,to:36,level:3},ctx(32));
+ assert.equal(match.level,0);assert.equal(match.bubble?.cheat,undefined);
 });

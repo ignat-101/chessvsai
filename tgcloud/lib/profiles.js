@@ -2,9 +2,9 @@ import { kv, EndpointError } from 'sdk';
 
 export const SKINS = [
   { id: 'classic', name: 'Классика', stars: 0, light: '#eeeed2', dark: '#769656' },
-  { id: 'ocean', name: 'Океан', stars: 75, light: '#d9edf1', dark: '#49869a' },
-  { id: 'royal', name: 'Аметист', stars: 125, light: '#eee0f4', dark: '#865aa1' },
-  { id: 'ember', name: 'Закат', stars: 175, light: '#f5e2bb', dark: '#b6614b' },
+  { id: 'ocean', name: 'Океан', stars: 10, light: '#d9edf1', dark: '#49869a' },
+  { id: 'royal', name: 'Аметист', stars: 25, light: '#eee0f4', dark: '#865aa1' },
+  { id: 'ember', name: 'Закат', stars: 50, light: '#f5e2bb', dark: '#b6614b' },
 ];
 export const skinById = (id) => SKINS.find((skin) => skin.id === id) ?? null;
 const key = (id) => `chess:profile:${id}`;

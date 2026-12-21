@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { tg } from './telegram';
+import { viewportLayout } from './viewport-layout';
 
 const positive = (value?: number) => typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : undefined;
 const inset = (value?: number) => typeof value === 'number' && Number.isFinite(value) ? Math.max(0, value) : 0;
@@ -42,16 +43,23 @@ export function useMiniAppViewport() {
       const browserHeight = positive(window.visualViewport?.height) ?? positive(window.innerHeight);
       const telegramHeight = positive(current?.viewportHeight) ?? positive(current?.viewportStableHeight);
       const height = Math.floor(Math.min(telegramHeight ?? Infinity, browserHeight ?? Infinity));
+      const safe = {
+        top: Math.round(Math.max(inset(current?.safeAreaInset?.top), inset(current?.contentSafeAreaInset?.top))),
+        bottom: Math.round(Math.max(inset(current?.safeAreaInset?.bottom), inset(current?.contentSafeAreaInset?.bottom))),
+        left: Math.round(Math.max(inset(current?.safeAreaInset?.left), inset(current?.contentSafeAreaInset?.left))),
+        right: Math.round(Math.max(inset(current?.safeAreaInset?.right), inset(current?.contentSafeAreaInset?.right))),
+      };
+      for (const side of ['top', 'bottom', 'left', 'right'] as const) {
+        shell!.style.setProperty(`--tg-safe-${side}`, `${safe[side]}px`);
+      }
       if (Number.isFinite(height) && height > 0) {
         shell!.style.setProperty('--app-height', `${height}px`);
-        shell!.dataset.compact = String(height <= 700);
-        shell!.dataset.tiny = String(height <= 540);
-        shell!.dataset.landscape = String(height <= 600 && window.innerWidth >= 480 && window.innerWidth > height);
-      }
-
-      for (const side of ['top', 'bottom', 'left', 'right'] as const) {
-        const safe = Math.max(inset(current?.safeAreaInset?.[side]), inset(current?.contentSafeAreaInset?.[side]));
-        shell!.style.setProperty(`--tg-safe-${side}`, `${Math.round(safe)}px`);
+        const layout = viewportLayout(height, window.innerWidth, safe);
+        shell!.dataset.compact = String(layout.compact);
+        shell!.dataset.tiny = String(layout.tiny);
+        shell!.dataset.ultra = String(layout.ultra);
+        shell!.dataset.landscape = String(layout.landscape);
+        shell!.dataset.cramped = String(layout.cramped);
       }
 
       const rect = boardArea!.getBoundingClientRect();
