@@ -1,4 +1,5 @@
-import { api, kv } from 'sdk';
+import { api } from 'sdk';
+import { storage } from '../lib/storage.js';
 import { CHANNEL_URL, donationOption, parseDonationPayload } from '../lib/monetization.js';
 import { parseSkinPayment, validSettledSkinAmount } from '../lib/skin-payments.js';
 import { updateProfile } from '../lib/profiles.js';
@@ -25,7 +26,7 @@ export default async function (message) {
     const option = parsed ? donationOption(parsed.optionId) : null;
     if (option && payment.currency === 'XTR' && payment.total_amount === option.stars && payment.telegram_payment_charge_id) {
       const charge = String(payment.telegram_payment_charge_id).replace(/[^A-Za-z0-9_-]/g, '_').slice(0, 90);
-      const recorded = await kv.add(`chess:donation:${charge}`, {
+      const recorded = await storage.add(`chess:donation:${charge}`, {
         userId: message.from.id, optionId: option.id, stars: option.stars, date: message.date,
       });
       if (recorded) {

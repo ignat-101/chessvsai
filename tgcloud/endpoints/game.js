@@ -1,4 +1,5 @@
-import { kv, EndpointError } from 'sdk';
+import { EndpointError } from 'sdk';
+import { storage } from '../lib/storage.js';
 import { accessState, confirmAccess, reserveGame } from '../lib/access.js';
 import { cheatLine, complaintLine, greetingLine } from '../lib/dialogue.js';
 import { createGameId, validGameId } from '../lib/monetization.js';
@@ -77,21 +78,21 @@ export default async function (input = {}, ctx = {}) {
     if (!validGameId(gameId)) throw new EndpointError('Некорректный идентификатор партии.', { code: 'INVALID_GAME_ID' });
     const access = await reserveGame(userId, gameId);
     if (!access.allowed) throw new EndpointError('Подтвердите подписку, чтобы начать новую партию.', { code: 'SUBSCRIPTION_REQUIRED' });
-    const existing = await kv.get(key);
+    const existing = await storage.get(key);
     if (existing?.gameId === gameId) return { ...existing, access };
     const state = newState(gameId);
-    await kv.set(key, state);
+    await storage.set(key, state);
     return { ...state, access };
   }
 
-  let state = await kv.get(key);
+  let state = await storage.get(key);
   if (!state) {
     const gameId = validGameId(input?.gameId) ? input.gameId : createGameId();
     if (action === 'complain') return { ...newState(gameId), message: complaintLine({ hasMove: false }) };
     const access = await reserveGame(userId, gameId);
     if (!access.allowed) return { ...newState(gameId), access, locked: true };
     state = newState(gameId);
-    await kv.set(key, state);
+    await storage.set(key, state);
   }
 
   if (action === 'complain') {
@@ -131,7 +132,7 @@ export default async function (input = {}, ctx = {}) {
       state.message = state.status === 'lost' ? 'Мат!' : state.status === 'draw' ? 'Пат. Ничья.' : ai.message;
     }
     state.turn = 'white';
-    await kv.set(key, state);
+    await storage.set(key, state);
   }
 
   if (action === 'state') return { ...state, access: await accessState(userId) };

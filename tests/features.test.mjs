@@ -16,6 +16,7 @@ const { emptyAccess, parseDonationPayload, publicAccess, startAccess } = await i
 const { complaintLine, honestLine, pickLine } = await import('../tgcloud/lib/dialogue.js');
 const { initialBoard } = await import('../tgcloud/lib/chess.js');
 const { computeAiMove } = await import('../tgcloud/lib/cheat-ai.js');
+const { storage } = await import('../tgcloud/lib/storage.js');
 const ctx = (id) => ({ initData: { user: { id } } });
 const id = (n) => `game-test-${n}`;
 const start = (userId, gameId) => accessEndpoint({ action: 'start', gameId }, ctx(userId));
@@ -41,7 +42,7 @@ test('complaints are sarcastic and never mutate the board, moves, or captures', 
   const second = await gameEndpoint({ action: 'complain', count: 2, previous: first.message }, ctx(201));
   assert.notEqual(second.message, first.message);
   assert.equal(JSON.stringify({ board: second.board, moves: second.moves, captured: second.captured }), snapshot);
-  assert.equal(JSON.stringify({ board: (await sdk.kv.get('chess:game:201')).board, moves: moved.moves, captured: moved.captured }), snapshot);
+  assert.equal(JSON.stringify({ board: sdk.databaseValue('chess:game:201').board, moves: moved.moves, captured: moved.captured }), snapshot);
 });
 
 test('dialogue has variety and avoids the previous line', () => {
@@ -96,7 +97,7 @@ test('successful Stars payments are recorded once', async () => {
   const message = { chat: { id: 302 }, from: { id: 302 }, date: 123, successful_payment: { currency: 'XTR', total_amount: 100, invoice_payload: payload, telegram_payment_charge_id: 'charge-123' } };
   await messageHandler(message); await messageHandler(message);
   assert.equal(sdk.calls.filter((call) => call.method === 'sendMessage').length, 1);
-  assert.equal((await sdk.kv.get('chess:donation:charge-123')).stars, 100);
+  assert.equal(sdk.databaseValue('chess:donation:charge-123').stars, 100);
 });
 
 
@@ -122,8 +123,8 @@ test('concurrent free starts never exceed limit, duplicate confirmation counts o
   assert.equal((await accessEndpoint({ action:'state' }, ctx(104))).gamesStarted, 4);
 });
 
-test('existing accounts with over three games need confirmation; legacy endpoint cannot bypass', async () => {
-  reset(); await sdk.kv.set('chess:access:102', { gamesStarted: 8, gameId:id(8), startedIds:[id(8)] });
+test('existing SQL accounts with over three games need confirmation; legacy endpoint cannot bypass', async () => {
+  reset(); await storage.set('chess:access:102', { gamesStarted: 8, gameId:id(8), startedIds:[id(8)] });
   assert.equal((await start(102,id(8))).allowed,true);
   assert.equal((await start(102,id(9))).allowed,false);
   await assert.rejects(gameEndpoint({action:'new',gameId:id(9)},ctx(102)), e=>e.parameters.code==='SUBSCRIPTION_REQUIRED');

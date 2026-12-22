@@ -1,4 +1,5 @@
-import { kv, EndpointError } from 'sdk';
+import { EndpointError } from 'sdk';
+import { storage } from './storage.js';
 
 export const SKINS = [
   { id: 'classic', name: 'Классика', stars: 0, light: '#eeeed2', dark: '#769656' },
@@ -12,17 +13,31 @@ const validId = (id) => /^\d{1,16}$/.test(String(id)) && Number.isSafeInteger(Nu
 export function initialProfile(user) {
   return { id: String(user.id), name: String(user.first_name || user.username || 'Игрок').slice(0, 60), username: user.username ? String(user.username).slice(0, 32) : '', rating: 1000, won: 0, lost: 0, draw: 0, owned: ['classic'], skin: 'classic', contacts: [], match: null };
 }
-export async function getProfile(id) { return kv.get(key(id), { consistent: true }); }
+// Financial and friend checks need an up-to-date profile.
+export async function getProfile(id) { return storage.get(key(id), { consistent: true }); }
 export async function updateProfile(id, change, createUser = null) {
   if (!validId(id)) throw new EndpointError('Некорректный игрок.', { code: 'INVALID_USER' });
-  let expected = await getProfile(id);
+  let expected = await storage.get(key(id));
+  if (!expected && !createUser) expected = await storage.get(key(id), { consistent: true });
   for (let i = 0; i < 30; i++) {
     if (!expected && !createUser) throw new EndpointError('Игрок не найден. Попросите его открыть игру.', { code: 'PROFILE_NOT_FOUND' });
     const current = expected ?? initialProfile(createUser);
-    const changed = change(JSON.parse(JSON.stringify(current)));
-    if (!changed && expected) return current;
+    let changed;
+    try {
+      changed = change(JSON.parse(JSON.stringify(current)));
+    } catch (error) {
+      if (!(error instanceof EndpointError)) throw error;
+      if (expected) {
+        const checked = await storage.compareAndSwap(key(id), expected, expected);
+        if (!checked.ok) { expected = checked.value; continue; }
+      } else {
+        const latest = await storage.get(key(id), { consistent: true });
+        if (latest) { expected = latest; continue; }
+      }
+      throw error;
+    }
     const next = changed ?? current;
-    const result = await kv.compareAndSwap(key(id), expected, next);
+    const result = await storage.compareAndSwap(key(id), expected, next);
     if (result.ok) return next;
     expected = result.value;
   }
@@ -41,7 +56,7 @@ export function publicProfile(p) { return { id: p.id, name: p.name, username: p.
 export async function leaderboard() {
   let cursor = null; const players = [];
   do {
-    const page = await kv.entries({ prefix: 'chess:profile:', limit: 100, ...(cursor ? { cursor } : {}) });
+    const page = await storage.entries({ prefix: 'chess:profile:', limit: 100, ...(cursor ? { cursor } : {}) });
     for (const [, profile] of page.entries) if (profile && typeof profile.rating === 'number') players.push(publicProfile(profile));
     cursor = page.cursor;
   } while (cursor);
@@ -60,12 +75,12 @@ export async function requestFriend(me, other) {
   if (!validId(other) || other === String(me)) throw new EndpointError('Введите ID другого игрока.', { code: 'INVALID_USER' });
   if (!await getProfile(other)) throw new EndpointError('Игрок не найден. Попросите его открыть игру.', { code: 'PROFILE_NOT_FOUND' });
   await addContact(me, other); await addContact(other, me);
-  const key = pairKey(me, other); let expected = await kv.get(key, { consistent: true });
+  const key = pairKey(me, other); let expected = await storage.get(key, { consistent: true });
   for (let i = 0; i < 20; i++) {
     if (expected?.status === 'friends') return;
     if (expected?.status === 'pending' && expected.from === String(other)) throw new EndpointError('Этот игрок уже отправил вам запрос. Примите его в списке.', { code: 'INCOMING_REQUEST' });
     if (expected?.status === 'pending') return;
-    const saved = await kv.compareAndSwap(key, expected, { status: 'pending', from: String(me), to: other });
+    const saved = await storage.compareAndSwap(key, expected, { status: 'pending', from: String(me), to: other });
     if (saved.ok) return; expected = saved.value;
   }
   throw new EndpointError('Повторите запрос.', { code: 'CONFLICT' });
@@ -73,21 +88,21 @@ export async function requestFriend(me, other) {
 export async function changeFriend(me, other, action) {
   other = String(other ?? '').trim();
   if (!validId(other) || other === String(me)) throw new EndpointError('Некорректный игрок.', { code: 'INVALID_USER' });
-  const key = pairKey(me, other); let expected = await kv.get(key, { consistent: true });
+  const key = pairKey(me, other); let expected = await storage.get(key, { consistent: true });
   for (let i = 0; i < 20; i++) {
     if (action === 'accept') {
       if (expected?.status === 'friends') return;
       if (expected?.status !== 'pending' || expected.to !== String(me) || expected.from !== other) throw new EndpointError('Нет входящего запроса.', { code: 'NO_REQUEST' });
     } else if (!expected || ![expected.from, expected.to].includes(String(me))) return;
     const next = action === 'accept' ? { ...expected, status: 'friends' } : { ...expected, status: 'removed' };
-    const result = await kv.compareAndSwap(key, expected, next); if (result.ok) return; expected = result.value;
+    const result = await storage.compareAndSwap(key, expected, next); if (result.ok) return; expected = result.value;
   }
   throw new EndpointError('Повторите запрос.', { code: 'CONFLICT' });
 }
 export async function contactsFor(profile) {
   const result = { friends: [], incoming: [], outgoing: [] };
   for (const id of profile.contacts) {
-    const [relation, other] = await Promise.all([kv.get(pairKey(profile.id, id), { consistent: true }), getProfile(id)]);
+    const [relation, other] = await Promise.all([storage.get(pairKey(profile.id, id), { consistent: true }), getProfile(id)]);
     if (!relation || !other) continue;
     if (relation.status === 'friends') result.friends.push(publicProfile(other));
     if (relation.status === 'pending') result[relation.to === profile.id ? 'incoming' : 'outgoing'].push(publicProfile(other));
