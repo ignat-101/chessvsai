@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#151d18">
+  <title>Полный хаос — смотреть мультфильм</title>
+  <meta name="description" content="Посмотрите мультфильм о новом режиме шахмат с картами и морским боем.">
+  <style>
+    :root { color-scheme: dark; font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; background: #111813; color: #f6f6e9; }
+    * { box-sizing: border-box; }
+    body { margin: 0; min-height: 100svh; background: radial-gradient(ellipse at 78% 7%, #344d30 0, transparent 42%), radial-gradient(ellipse at 10% 95%, #1e3226 0, transparent 45%), #111813; }
+    .wrap { width: min(1120px, 100% - 48px); margin: 0 auto; }
+    header { height: 76px; display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid #ffffff1a; }
+    .brand { display:flex; gap: 10px; align-items:center; text-decoration:none; color:#f3f2e8; font-weight:900; letter-spacing:.08em; font-size: 14px; }
+    .mark { display:grid; place-items:center; width:34px; height:34px; border-radius:10px; background:#c6f35c; color:#1b271b; font-size:23px; letter-spacing:0; }
+    .tag { color:#b8c8af; font-size:12px; font-weight:700; letter-spacing:.09em; }
+    main { display:grid; grid-template-columns: minmax(0, 1fr) minmax(280px, 390px); gap: clamp(48px, 9vw, 120px); align-items:center; padding: 56px 0 68px; }
+    .eyebrow { display:inline-flex; align-items:center; gap:8px; padding:8px 12px; background:#2c3c29; border:1px solid #71845d; border-radius:100px; color:#d6f6a2; font-size:12px; font-weight:800; letter-spacing:.1em; }
+    .eyebrow:before { content:""; width:7px; height:7px; background:#c6f35c; border-radius:50%; box-shadow:0 0 12px #c6f35c; }
+    h1 { margin: 22px 0 18px; max-width:650px; font-size:clamp(42px,6.7vw,76px); letter-spacing:-.06em; line-height:.98; }
+    h1 span { color:#c6f35c; }
+    .lead { max-width:490px; margin:0; color:#c0ccbc; font-size:clamp(16px,1.8vw,19px); line-height:1.6; }
+    .features { display:flex; flex-wrap:wrap; gap:8px; margin:25px 0 32px; }
+    .features span { border:1px solid #ffffff20; border-radius:8px; padding:8px 10px; color:#e3e8db; background:#ffffff08; font-size:13px; font-weight:650; }
+    .play { cursor:pointer; border:0; display:inline-flex; gap:10px; justify-content:center; align-items:center; min-height:52px; padding:0 23px; border-radius:10px; background:#c6f35c; color:#172015; font-size:15px; font-weight:850; box-shadow:0 4px 0 #769c31; }
+    .play:hover { background:#dcff83; } .play:focus-visible, a:focus-visible, summary:focus-visible, video:focus-visible { outline:3px solid #fff; outline-offset:4px; }
+    .help { margin:23px 0 0; color:#aab8a6; font-size:13px; line-height:1.55; }
+    .help a, details a { color:#d4f48c; text-underline-offset:3px; }
+    .player-wrap { width: min(100%, 390px); margin: auto; }
+    .player-label { display:flex; justify-content:space-between; color:#d6e3cc; font-size:12px; font-weight:750; margin-bottom:12px; }
+    .player-label span:last-child { color:#aebdab; font-weight:500; }
+    .screen { position:relative; border: 1px solid #698163; border-radius:19px; overflow:hidden; background:#080d09; box-shadow:0 26px 80px #0009, 0 0 0 6px #ffffff08; }
+    video { display:block; width:100%; aspect-ratio:9/16; object-fit:contain; background:#0a100b; }
+    .status { min-height:2.6em; margin:14px 0 0; color:#adbea6; font-size:12px; line-height:1.45; }
+    .status.error { color:#ffb7a9; }
+    details { border-top:1px solid #ffffff20; margin-top:15px; padding-top:14px; color:#bac8b5; font-size:13px; line-height:1.5; }
+    summary { cursor:pointer; color:#e8efe1; font-weight:700; }
+    footer { border-top:1px solid #ffffff19; padding:20px 0 28px; color:#83967f; font-size:12px; }
+    @media (max-width:700px) { .wrap { width:min(100% - 32px, 480px); } header { height:62px; } .tag { font-size:10px; } main { display:flex; flex-direction:column; gap:30px; padding:34px 0 38px; align-items:stretch; } h1 { font-size:clamp(42px,12vw,60px); } .features { margin:20px 0 25px; } .play { width:100%; } .player-wrap { width:min(100%, 340px); } }
+    @media (prefers-reduced-motion: reduce) { * { scroll-behavior:auto !important; } }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header><div class="brand"><span class="mark" aria-hidden="true">♞</span> CHESS AI</div><span class="tag">МУЛЬТФИЛЬМ О РЕЖИМЕ</span></header>
+    <main>
+      <section aria-labelledby="title">
+        <span class="eyebrow">НОВЫЙ РЕЖИМ · 18+</span>
+        <h1 id="title">Полный хаос <span>без правил.</span></h1>
+        <p class="lead">Шахматы, карты и морской бой столкнулись на одной доске. Смотри, что из этого вышло.</p>
+        <div class="features"><span>♞ Свободные ходы</span><span>🃏 Карты</span><span>⚓ Морской залп</span></div>
+        <button class="play" id="play" type="button" aria-controls="film"><span aria-hidden="true">▶</span> Смотреть мультфильм</button>
+        <p class="help">Со звуком · 44 секунды · 18+ ненормативная лексика<br>Не запускается? <a href="video.mp4" download="full-chaos.mp4">Скачать MP4</a> или <a href="video-mac.mov" download="full-chaos-mac.mov">версию для Mac</a>.</p>
+      </section>
+      <section class="player-wrap" aria-label="Видеоплеер">
+        <div class="player-label"><span>ПОЛНЫЙ ХАОС</span><span>00:44 · 18+</span></div>
+        <div class="screen"><video id="film" controls playsinline preload="metadata" poster="poster.jpg" aria-label="Мультфильм Полный хаос без правил"><source src="video.mp4" type="video/mp4">Ваш браузер не поддерживает видео. <a href="video.mp4">Скачать MP4</a>.</video></div>
+        <p class="status" id="status" role="status" aria-live="polite">Нажмите кнопку «Смотреть мультфильм» или ▶ на видео.</p>
+        <details><summary>Видео не воспроизводится?</summary><p>Попробуйте открыть страницу в Safari или Chrome. На Mac можно <a href="video-mac.mov" download="full-chaos-mac.mov">скачать MOV</a> и открыть его через QuickTime Player. Ещё вариант — <a href="video.mp4" download="full-chaos.mp4">скачать MP4</a>.</p></details>
+      </section>
+    </main>
+    <footer>CHESS AI · Твой ход. Теперь твои правила.</footer>
+  </div>
+  <script>
+    (() => {
+      const video = document.getElementById('film');
+      const button = document.getElementById('play');
+      const status = document.getElementById('status');
+      function say(message, error = false) { status.textContent = message; status.classList.toggle('error', error); }
+      button.addEventListener('click', async () => {
+        if (window.innerWidth <= 700) video.scrollIntoView({ behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'center' });
+        try { await video.play(); }
+        catch { say('Не удалось запустить видео в браузере. Попробуйте кнопку ▶ на самом видео или скачайте файл ниже.', true); }
+      });
+      video.addEventListener('playing', () => { button.innerHTML = '<span aria-hidden="true">▶</span> Видео воспроизводится'; say('Видео воспроизводится. Звук можно включить в плеере.'); });
+      video.addEventListener('pause', () => { button.innerHTML = '<span aria-hidden="true">▶</span> Продолжить просмотр'; });
+      video.addEventListener('ended', () => { button.innerHTML = '<span aria-hidden="true">▶</span> Смотреть ещё раз'; say('Конец мультфильма. Можно посмотреть ещё раз.'); });
+      video.addEventListener('error', () => say('Не удалось загрузить видео. Попробуйте скачать MP4 или версию для Mac.', true));
+    })();
+  </script>
+</body>
+</html>

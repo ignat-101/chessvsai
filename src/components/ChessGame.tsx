@@ -2,10 +2,12 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import ProfileModal, { type Skin, type ProfileTab } from "./ProfileModal";
+import { describeChaosDuel } from "@/lib/chaos-guide";
+import { CHAOS_CARDS, ChaosState, cardLabel, chaosBotMove, chaosBotSalvo, chaosMove, chaosSalvo, chaosTargets, newChaosGame, restoreChaosGame } from "@/lib/chaos";
 import { Board, Castle, Color, Kind, Piece, VALUE, applyMove, hasLegalMove, inCheck, initialBoard, kingIndex, legalTargets, sq } from "@/lib/chess";
 import { Action, AiResult, computeAiMove } from "@/lib/cheat-ai";
 import { requestAccess, requestDonation, type PublicAccess } from "@/lib/access";
-import { callEndpoint, cloudAvailable, openExternal, readStored, storageKey, tg, waitForTelegramBridge, writeStored } from "@/lib/telegram";
+import { EndpointCallError, callEndpoint, cloudAvailable, openExternal, readStored, storageKey, tg, waitForTelegramBridge, writeStored } from "@/lib/telegram";
 import { useMiniAppViewport } from "@/lib/useMiniAppViewport";
 import { CHANNEL_URL, DONATION_OPTIONS, createGameId, validGameId } from "../../tgcloud/lib/monetization.js";
 import { complaintLine, endLine, greetingLine, thinkingLine } from "../../tgcloud/lib/dialogue.js";
@@ -18,7 +20,7 @@ interface GameState {
   reason: string; lastAi: LastAi | null; complaints: number;
 }
 interface Bubble { text: string; cheat?: string; cheatCode?: string; complaint?: boolean; }
-interface Session { gameId: string; game: GameState; level: number; bubble?: Bubble; pendingAi?: boolean; }
+interface Session { gameId: string; game: GameState; level: number; bubble?: Bubble; pendingAi?: boolean; mode?: "classic" | "chaos"; chaos?: ChaosState; }
 interface RatedMatch { gameId: string; game: GameState; revision: number; bubble: Bubble | null; level?: number; animation?: { player: GameState; actions: GameState[] }; }
 
 const FIG: Record<Kind, string> = { K: "♔", Q: "♕", R: "♖", B: "♗", N: "♘", P: "" };
@@ -34,10 +36,32 @@ function validSession(value: unknown): value is Session {
   const session = value as Partial<Session>;
   const game = session.game;
   return validGameId(session.gameId) && !!game && Array.isArray(game.board) && game.board.length === 64 &&
-    game.board.every((piece) => piece === null || (!!piece && (piece.c === "w" || piece.c === "b") && Object.hasOwn(PIECE_NAMES, piece.t) && typeof piece.id === "number")) &&
+    game.board.every((piece) => piece === null || (!!piece && (piece.c === "w" || piece.c === "b") && Object.prototype.hasOwnProperty.call(PIECE_NAMES, piece.t) && typeof piece.id === "number")) &&
     Array.isArray(game.moves) && game.moves.every((move) => typeof move.san === "string" && (move.side === "w" || move.side === "b")) &&
     !!game.lost && Array.isArray(game.lost.w) && Array.isArray(game.lost.b) && !!game.castle && typeof game.castle.K === "boolean" && typeof game.castle.Q === "boolean" &&
-    ["playing", "won", "lost", "draw"].includes(game.status) && typeof game.reason === "string";
+    ["playing", "won", "lost", "draw"].includes(game.status) && typeof game.reason === "string" &&
+    (session.mode !== "chaos" || (!!session.chaos && Array.isArray(session.chaos.board) && session.chaos.board.length === 64 &&
+      ["w", "b"].includes(session.chaos.turn) && Object.prototype.hasOwnProperty.call(CHAOS_CARDS, session.chaos.card) &&
+      (Number.isInteger(session.chaos.remaining) && session.chaos.remaining >= 1 && session.chaos.remaining <= 4) && Array.isArray(session.chaos.moves) &&
+      !!session.chaos.lost && Array.isArray(session.chaos.lost.w) && Array.isArray(session.chaos.lost.b) &&
+      ["playing", "won", "lost", "draw"].includes(session.chaos.status)));
+}
+
+/** Reopen an existing rated match without creating or scoring another game. */
+async function synchronizeRated(id: string, level: number): Promise<{ match: RatedMatch; recovered: boolean }> {
+  try {
+    return { match: await callEndpoint<RatedMatch>("ratedGame", { action: "start", gameId: id, level }), recovered: false };
+  } catch (error) {
+    if (!(error instanceof EndpointCallError) || !["GAME_REUSED", "GAME_NOT_RESERVED", "GAME_NOT_FOUND"].includes(error.code ?? "")) throw error;
+    let match: RatedMatch | null;
+    try { match = await callEndpoint<RatedMatch | null>("ratedGame", { action: "current" }); }
+    catch (currentError) {
+      if (currentError instanceof EndpointCallError && currentError.code === "INVALID_ACTION") throw new Error("Сохранённая партия больше недоступна. Начните новую партию.");
+      throw currentError;
+    }
+    if (!match || !validGameId(match.gameId)) throw new Error("Сохранённая партия больше недоступна. Начните новую партию.");
+    return { match, recovered: true };
+  }
 }
 
 function restoreGame(game: GameState): GameState { return { ...game, lastAi: game.lastAi ?? null, complaints: Number.isInteger(game.complaints) ? game.complaints : 0 }; }
@@ -128,6 +152,13 @@ export default function ChessGame() {
   const [game, setGame] = useState<GameState>(newGame);
   const [selected, setSelected] = useState<number | null>(null);
   const [thinking, setThinking] = useState(false);
+  const [chaosEffect, setChaosEffect] = useState<{ at: number; kind: "aim" | "salvo-aim" | "hit" | "block" | "splash" } | null>(null);
+  const [chaosResolving, setChaosResolving] = useState(false);
+  const chaosBusy = useRef(false);
+  const [mode, setMode] = useState<"classic" | "chaos">("classic");
+  const [draftMode, setDraftMode] = useState<"classic" | "chaos">("classic");
+  const [showChaosRules, setShowChaosRules] = useState(false);
+  const [chaos, setChaos] = useState<ChaosState | null>(null);
   const [level, setLevel] = useState(2);
   const [draftLevel, setDraftLevel] = useState(2);
   const [showSetup, setShowSetup] = useState(false);
@@ -149,13 +180,19 @@ export default function ChessGame() {
   const [skin, setSkin] = useState<Skin>({ id: "classic", name: "Классика", stars: 0, light: "#eeeed2", dark: "#769656" });
   const applySkin = useCallback((value: Skin) => setSkin(value), []);
   const closeProfile = useCallback(() => setPage("game"), []);
+  const closeChaosRules = useCallback(() => {
+    writeStored(storageKey("chaos-guide-seen-v2"), true);
+    setShowChaosRules(false);
+  }, []);
   const { shellRef, boardAreaRef, boardSize } = useMiniAppViewport();
   const token = useRef(0);
   const strip = useRef<HTMLDivElement>(null);
   const donateRef = useRef<HTMLDivElement>(null);
   const gateRef = useRef<HTMLDivElement>(null);
   const setupRef = useRef<HTMLDivElement>(null);
+  const chaosRulesRef = useRef<HTMLDivElement>(null);
   const pendingLevel = useRef(2);
+  const pendingMode = useRef<"classic" | "chaos">("classic");
   const firstGame = useRef(false);
   const pendingId = useRef<string | null>(null);
   const gameId = useRef<string | null>(null);
@@ -172,6 +209,12 @@ export default function ChessGame() {
   }, [ready]);
 
   useEffect(() => { bubbleRef.current = bubble; }, [bubble]);
+
+  useEffect(() => {
+    if (!chaosEffect || chaosEffect.kind === "aim" || chaosEffect.kind === "salvo-aim") return;
+    const timer = setTimeout(() => setChaosEffect(null), 1300);
+    return () => clearTimeout(timer);
+  }, [chaosEffect]);
 
   useEffect(() => {
     if (!notice) return;
@@ -205,14 +248,22 @@ export default function ChessGame() {
         if (restored.bubble && typeof restored.bubble.text === "string") setBubble(restored.bubble);
       } else setBubble({ text: greetingLine() });
       if (!restored) { firstGame.current = true; setDraftLevel(2); setShowSetup(true); return; }
+      const restoredMode = restored.mode === "chaos" && restored.chaos ? "chaos" : "classic";
+      setMode(restoredMode); setDraftMode(restoredMode);
+      const restoredChaos = restoredMode === "chaos" && restored.chaos ? restoreChaosGame(restored.chaos) : null;
+      if (restoredChaos) { setChaos(restoredChaos); if (!readStored<boolean>(storageKey("chaos-guide-seen-v2"))) setShowChaosRules(true); }
+      pendingMode.current = restoredMode;
       pendingLevel.current = restored.level ?? 2;
       const result = await requestAccess("start", id);
       if (gameId.current !== id) return;
       setAccess(result);
       if (!result.allowed) { pendingId.current = id; setShowGate(true); return; }
-      if (sessionCloud.current) {
-        const match = await callEndpoint<RatedMatch>("ratedGame", { action: "start", gameId: id, level: restored.level ?? 2 });
+      if (restoredChaos) {
+        if (restoredChaos.turn === "b" && restoredChaos.status === "playing") void runChaosBot(restoredChaos, token.current, id, restored.level ?? 2);
+      } else if (sessionCloud.current) {
+        const { match, recovered } = await synchronizeRated(id, restored.level ?? 2);
         if (gameId.current !== id) return;
+        if (recovered) { gameId.current = match.gameId; setNotice("Открыта актуальная партия с сервера."); }
         revision.current = match.revision;
         if (typeof match.level === "number") setLevel(match.level);
         setGame({ ...match.game, complaints: restoredGame.complaints });
@@ -226,8 +277,8 @@ export default function ChessGame() {
 
   useEffect(() => {
     if (!ready || !gameId.current || thinking) return;
-    writeStored(storageKey("session"), { gameId: gameId.current, game, level, bubble, pendingAi: false } satisfies Session);
-  }, [game, level, bubble, ready, thinking]);
+    writeStored(storageKey("session"), { gameId: gameId.current, game, level, bubble, pendingAi: false, mode, ...(chaos && mode === "chaos" ? { chaos } : {}) } satisfies Session);
+  }, [game, level, bubble, ready, thinking, mode, chaos]);
 
   useEffect(() => { if (strip.current) strip.current.scrollLeft = strip.current.scrollWidth; }, [game.moves.length]);
 
@@ -239,13 +290,13 @@ export default function ChessGame() {
   }, [game.status]);
 
   useEffect(() => {
-    if (!showDonate && !showGate && !showSetup) return;
-    const dialog = showGate ? gateRef.current : showDonate ? donateRef.current : setupRef.current;
+    if (!showDonate && !showGate && !showSetup && !showChaosRules) return;
+    const dialog = showChaosRules ? chaosRulesRef.current : showGate ? gateRef.current : showDonate ? donateRef.current : setupRef.current;
     const previousFocus = document.activeElement as HTMLElement | null;
     const first = dialog?.querySelector<HTMLElement>("button, a, [tabindex='0']");
     first?.focus();
     const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape") { setShowDonate(false); closeGate(); if (ready) setShowSetup(false); return; }
+      if (event.key === "Escape") { if (showChaosRules) { closeChaosRules(); return; } setShowDonate(false); closeGate(); if (ready) setShowSetup(false); return; }
       if (event.key !== "Tab" || !dialog) return;
       const focusable = Array.from(dialog.querySelectorAll<HTMLElement>("button:not(:disabled), a[href], [tabindex='0']"));
       if (!focusable.length) return;
@@ -255,10 +306,80 @@ export default function ChessGame() {
     };
     document.addEventListener("keydown", onKey);
     return () => { document.removeEventListener("keydown", onKey); previousFocus?.focus?.(); };
-  }, [showDonate, showGate, showSetup, ready, closeGate]);
+  }, [showDonate, showGate, showSetup, showChaosRules, ready, closeGate, closeChaosRules]);
 
-  const targets = useMemo(() => selected !== null && game.status === "playing" && !thinking && ready ? legalTargets(game.board, selected, game.castle) : [], [selected, game, thinking, ready]);
+  const targets = useMemo(() => selected !== null && game.status === "playing" && !thinking && ready ? (mode === "chaos" ? chaosTargets(game.board, selected) : legalTargets(game.board, selected, game.castle)) : [], [selected, game, thinking, ready, mode]);
   const haptic = { light: () => tg()?.HapticFeedback?.impactOccurred("light"), err: () => tg()?.HapticFeedback?.notificationOccurred("error"), ok: () => tg()?.HapticFeedback?.notificationOccurred("success") };
+
+  function chaosView(c: ChaosState, previous: GameState): GameState {
+    return { ...previous, board: c.board, moves: c.moves, lost: c.lost, last: c.last, lastCheat: false, status: c.status, reason: c.reason, lastAi: c.moves.some(m => m.side === "b") ? { cheat: "Карта хаоса", move: c.moves.length } : null };
+  }
+
+  function saveChaos(c: ChaosState, id: string, currentLevel: number) {
+    const view = chaosView(c, newGame());
+    writeStored(storageKey("session"), { gameId: id, game: view, level: currentLevel, mode: "chaos", chaos: c } satisfies Session);
+  }
+
+  const chaosDelay = (ms: number) => window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ? Math.min(ms, 100) : ms;
+
+  function showChaosResult(before: ChaosState, after: ChaosState, target: number, isSalvo: boolean) {
+    const at = before.card === "reverse" ? 63 - target : target;
+    if (isSalvo) setChaosEffect({ at, kind: after.salvo?.hit ? "hit" : "splash" });
+    else if (before.board[target]) setChaosEffect({ at, kind: after.duel?.defended ? "block" : "hit" });
+    else setChaosEffect(null);
+  }
+
+  async function runChaosBot(start: ChaosState, myToken: number, id: string, currentLevel: number) {
+    setThinking(true);
+    let next = start;
+    while (next.status === "playing" && next.turn === "b") {
+      const card = CHAOS_CARDS[next.card];
+      setBubble({ text: `Беру карту «${card.name}»: ${card.description.toLowerCase()}.`, cheat: `Карта: ${card.name}` });
+      await sleep(chaosDelay(650));
+      if (token.current !== myToken) return;
+      const isSalvo = next.card === "salvo";
+      const action = isSalvo ? null : chaosBotMove(next);
+      const target = isSalvo ? chaosBotSalvo(next) : action!.to;
+      if (isSalvo || next.board[target]) {
+        setChaosEffect({ at: target, kind: isSalvo ? "salvo-aim" : "aim" });
+        await sleep(chaosDelay(650));
+        if (token.current !== myToken) return;
+      }
+      const before = next;
+      next = isSalvo ? chaosSalvo(next, target) : chaosMove(next, action!.from, target);
+      saveChaos(next, id, currentLevel);
+      const frame = next;
+      setChaos(frame); setGame(previous => chaosView(frame, previous));
+      showChaosResult(before, frame, target, isSalvo);
+      await sleep(chaosDelay(850));
+      if (token.current !== myToken) return;
+    }
+    if (next.status === "playing") setBubble({ text: `Теперь твоя карта: «${CHAOS_CARDS[next.card].name}». Удиви меня!` });
+    setThinking(false);
+  }
+
+  async function playChaos(from: number | null, to: number) {
+    if (!chaos || chaos.turn !== "w" || !gameId.current || chaosBusy.current) return;
+    const id = gameId.current; const myToken = token.current;
+    const isSalvo = chaos.card === "salvo";
+    if (!isSalvo && from === null) return;
+    chaosBusy.current = true; setThinking(true); setChaosResolving(true); setSelected(null); haptic.light();
+    if (isSalvo || chaos.board[to]) {
+      setChaosEffect({ at: to, kind: isSalvo ? "salvo-aim" : "aim" });
+      await sleep(chaosDelay(650));
+      if (token.current !== myToken) return;
+    }
+    const next = isSalvo ? chaosSalvo(chaos, to) : chaosMove(chaos, from!, to);
+    saveChaos(next, id, level);
+    setChaos(next); setGame(previous => chaosView(next, previous));
+    showChaosResult(chaos, next, to, isSalvo);
+    setChaosResolving(false); chaosBusy.current = false;
+    if (next.status === "playing" && next.turn === "b") void runChaosBot(next, myToken, id, level);
+    else {
+      setThinking(false);
+      if (next.status === "playing") setBubble({ text: `Твой ход! Карта «${CHAOS_CARDS[next.card].name}»: ${CHAOS_CARDS[next.card].description.toLowerCase()}.` });
+    }
+  }
 
   async function runAi(g: GameState, myToken: number, aiLevel = level) {
     setThinking(true);
@@ -296,6 +417,7 @@ export default function ChessGame() {
 
   function play(from: number, to: number) {
     if (!ready || thinking || game.status !== "playing") return;
+    if (mode === "chaos") { void playChaos(from, to); return; }
     if (sessionCloud.current) { void playRated(from, to); return; }
     const moved = doMove(game, from, to);
     setSelected(null); haptic.light();
@@ -344,28 +466,39 @@ export default function ChessGame() {
     } catch {
       if (myToken !== token.current) return;
       try {
-        const match = await callEndpoint<RatedMatch>("ratedGame", { action: "start", gameId: id, level });
+        const { match, recovered } = await synchronizeRated(id, level);
         if (myToken !== token.current) return;
+        if (recovered) gameId.current = match.gameId;
         revision.current = match.revision; setGame({ ...match.game, complaints: game.complaints });
+        if (typeof match.level === "number") setLevel(match.level);
         if (match.bubble) setBubble(match.bubble);
-        setNotice("Партия синхронизирована с сервером. Проверьте позицию.");
+        setNotice(recovered ? "Открыта актуальная партия с сервера." : "Партия синхронизирована с сервером. Проверьте позицию.");
       } catch { setReady(false); setAccessError("Не удалось синхронизировать партию. Проверьте соединение."); }
     } finally { if (myToken === token.current) setThinking(false); }
   }
 
   function onSquare(i: number) {
     if (!ready || game.status !== "playing" || thinking) return;
+    if (mode === "chaos" && chaos?.card === "salvo" && chaos.turn === "w") { void playChaos(null, i); return; }
     if (selected !== null && targets.includes(i)) { play(selected, i); return; }
     const piece = game.board[i];
     if (piece && piece.c === "w") setSelected(i === selected ? null : i); else setSelected(null);
   }
 
   async function finishStart(id: string, chosenLevel: number) {
-    const match = sessionCloud.current ? await callEndpoint<RatedMatch>("ratedGame", { action: "start", gameId: id, level: chosenLevel }) : null;
+    const nextMode = pendingMode.current;
+    // Starting a sandbox cannot erase an unfinished rated loss.
+    if (nextMode === "chaos" && mode === "classic" && sessionCloud.current && ready && game.status === "playing" && gameId.current) {
+      await callEndpoint<RatedMatch>("ratedGame", { action: "resign", gameId: gameId.current, revision: revision.current });
+    }
+    const match = sessionCloud.current && nextMode === "classic" ? await callEndpoint<RatedMatch>("ratedGame", { action: "start", gameId: id, level: chosenLevel }) : null;
+    const freshChaos = nextMode === "chaos" ? newChaosGame() : null;
+    setMode(nextMode); setDraftMode(nextMode); setChaos(freshChaos);
+    if (freshChaos && !readStored<boolean>(storageKey("chaos-guide-seen-v2"))) setShowChaosRules(true);
     setLevel(match?.level ?? chosenLevel); firstGame.current = false; setShowSetup(false);
-    token.current++; gameId.current = id; revision.current = match?.revision ?? 0; restartId.current = null;
-    setGame(match?.game ?? newGame()); setSelected(null); setThinking(false); setReady(true);
-    setBubble(match?.bubble ?? { text: greetingLine(bubbleRef.current.text, true) });
+    token.current++; chaosBusy.current = false; setChaosResolving(false); setChaosEffect(null); gameId.current = id; revision.current = match?.revision ?? 0; restartId.current = null;
+    setGame(freshChaos ? chaosView(freshChaos, newGame()) : match?.game ?? newGame()); setSelected(null); setThinking(false); setReady(true);
+    setBubble(freshChaos ? { text: `Полный хаос! Твоя карта: «${CHAOS_CARDS[freshChaos.card].name}».` } : match?.bubble ?? { text: greetingLine(bubbleRef.current.text, true) });
   }
 
   async function restart() {
@@ -374,6 +507,7 @@ export default function ChessGame() {
     startingRef.current = true; setStarting(true); setAccessError("");
     const id = restartId.current ?? (firstGame.current ? gameId.current : null) ?? createGameId();
     pendingLevel.current = draftLevel;
+    pendingMode.current = draftMode;
     restartId.current = id;
     try {
       const result = await requestAccess("start", id);
@@ -388,7 +522,7 @@ export default function ChessGame() {
 
   async function resign() {
     if (game.status !== "playing" || !ready || thinking) return;
-    if (sessionCloud.current && gameId.current) {
+    if (mode === "classic" && sessionCloud.current && gameId.current) {
       setThinking(true);
       try {
         const match = await callEndpoint<RatedMatch>("ratedGame", { action: "resign", gameId: gameId.current, revision: revision.current });
@@ -397,7 +531,9 @@ export default function ChessGame() {
       finally { setThinking(false); }
       return;
     }
-    token.current++; setThinking(false); setSelected(null); setGame((previous) => ({ ...previous, status: "lost", reason: "Вы сдались" }));
+    token.current++; setThinking(false); setSelected(null);
+    if (mode === "chaos" && chaos) setChaos({ ...chaos, status: "lost", reason: "Вы сдались" });
+    setGame((previous) => ({ ...previous, status: "lost", reason: "Вы сдались" }));
   }
 
   function complain() {
@@ -443,13 +579,13 @@ export default function ChessGame() {
     } catch { setDonating(null); setDonationMessage("Не удалось открыть счёт. Попробуйте ещё раз."); }
   }
 
-  const checkSq = inCheck(game.board, "w") ? kingIndex(game.board, "w") : inCheck(game.board, "b") ? kingIndex(game.board, "b") : -1;
+  const checkSq = mode === "chaos" ? -1 : inCheck(game.board, "w") ? kingIndex(game.board, "w") : inCheck(game.board, "b") ? kingIndex(game.board, "b") : -1;
   const score = (pieces: Piece[]) => pieces.reduce((sum, piece) => sum + VALUE[piece.t], 0);
   const diff = score(game.lost.b) - score(game.lost.w);
   let moveNum = 0;
 
   return <div ref={shellRef} className="game-shell">
-    <div className="game-content">
+    <div className={`game-content${mode === "chaos" ? " game-content--chaos" : ""}`}>
     <div className="top-bar">
     <div ref={strip} className="move-strip hide-scroll flex w-full items-center gap-1.5 overflow-x-auto whitespace-nowrap bg-[#21201d] text-[13px] font-semibold text-[#c3c2c1]">
       {game.moves.length === 0 && <span className="text-[#7d7b79]">Ваш ход, белые</span>}
@@ -463,15 +599,21 @@ export default function ChessGame() {
 
       <div className="opponent-row">
         <div className="avatar bot-avatar" aria-hidden="true"><BotIcon /></div>
-        <div className="player-details"><div className="player-name"><span>ЧитБот</span><span className="level-badge">{LEVELS[level].icon} {LEVELS[level].name}</span></div><Captured pieces={game.lost.w} adv={diff < 0 ? -diff : 0} /></div>
+        <div className="player-details"><div className="player-name"><span>ЧитБот</span><span className="level-badge">{mode === "chaos" ? "🃏 Полный хаос" : `${LEVELS[level].icon} ${LEVELS[level].name}`}</span></div><Captured pieces={game.lost.w} adv={diff < 0 ? -diff : 0} /></div>
         <button type="button" className="complaint-button" aria-label="Пожаловаться на ход" onClick={complain} disabled={thinking || !ready} title="Пожаловаться на последний ход бота; доска не изменится"><span aria-hidden="true">🚩</span><span className="complaint-full">Пожаловаться</span><span className="complaint-short">Жалоба</span></button>
       </div>
 
       <div className="bot-dialogue">
         <BotMascot mood={thinking ? "thinking" : game.status === "won" ? "sad" : game.status === "lost" ? "happy" : bubble.complaint ? "complaint" : bubble.cheat ? "cheat" : "idle"} />
         <div key={game.moves.length + (thinking ? "t" : "") + (bubble.complaint ? `c${game.complaints}` : "")} className={`bot-bubble ${bubble.complaint ? "pop bubble-complaint" : bubble.cheat ? "shake bubble-cheat" : "pop"}`} title={bubble.text} aria-live="polite" aria-atomic="true">
-          {bubble.complaint ? <span className="bubble-label complaint-label" title="Ход не изменён">⚖ Жалоба №{game.complaints}<span className="complaint-label-detail">: ход не изменён</span></span> : bubble.cheat && <span className="bubble-label cheat-label"><span className="cheat-label-full">🚨 Нелегальный ход: </span><span className="cheat-label-short">🚨 </span>{bubble.cheat}</span>}
-          <span className={thinking ? "animate-pulse" : ""}>{bubble.text}</span>
+          {mode === "classic" && (bubble.complaint ? <span className="bubble-label complaint-label" title="Ход не изменён">⚖ Жалоба №{game.complaints}<span className="complaint-label-detail">: ход не изменён</span></span> : bubble.cheat && <span className="bubble-label cheat-label"><span className="cheat-label-full">🚨 Нелегальный ход: </span><span className="cheat-label-short">🚨 </span>{bubble.cheat}</span>)}
+          {mode === "chaos" && chaos && <div className="chaos-info" role="status">
+            <div className={`chaos-card chaos-card--${chaos.card}`}><strong>{CHAOS_CARDS[chaos.card].name}</strong><span>{chaos.turn === "w" ? "Ваш ход" : "Ход бота"} · {CHAOS_CARDS[chaos.card].description}</span><button type="button" className="chaos-help" onClick={() => setShowChaosRules(true)} aria-label="Правила полного хаоса">?</button></div>
+            <div className="chaos-meta">{chaos.card === "salvo" ? <>Залп без карты защиты · короли в безопасности</> : <>Карта атаки: <b>{cardLabel(chaos.attack)}</b> · козырь: <b>{chaos.trump}</b></>}{(chaos.card === "double" || chaos.card === "four") && <> · осталось: <b>{chaos.remaining}</b></>}</div>
+            {chaos.salvo ? <div className="chaos-detail">{chaos.salvo.actor === "w" ? "Ваш" : "Залп бота"}{chaos.salvo.actor === "w" ? " залп" : ""} в {sq(chaos.salvo.at)}: {chaos.salvo.hit ? "попадание!" : chaos.salvo.protectedKing ? "король защищён" : "промах"}.</div> : chaos.duel && <div className="chaos-detail">Последняя атака: {cardLabel(chaos.duel.attack)} против {cardLabel(chaos.duel.defense)} — {describeChaosDuel(chaos.duel, chaos.trump)}.</div>}
+            {game.status === "playing" && <div className="chaos-prompt">{chaosResolving ? (chaosEffect?.kind === "salvo-aim" ? "Залп! Целимся в клетку…" : "Атака! Соперник тянет карту защиты…") : thinking ? (chaosEffect?.kind === "salvo-aim" ? "Бот готовит залп!" : chaosEffect?.kind === "aim" ? "Бот атакует — тянем защиту…" : "Бот выбирает ход…") : chaos.card === "salvo" ? "Нажмите любую клетку: чужая фигура — попадание." : selected === null ? "Выберите свою фигуру, затем клетку." : "Пустая клетка — ход; чужая фигура — попытка взятия."}</div>}
+          </div>}
+          {(mode !== "chaos" || bubble.complaint) && <span className={thinking ? "animate-pulse" : ""}>{bubble.text}</span>}
         </div>
       </div>
       <div ref={boardAreaRef} className="board-area"><div className="chess-board relative select-none overflow-hidden rounded-[4px] shadow-[0_6px_24px_rgba(0,0,0,0.5)]" style={{ width: boardSize ?? undefined, height: boardSize ?? undefined, touchAction: "manipulation" }} aria-label="Шахматная доска">
@@ -491,26 +633,44 @@ export default function ChessGame() {
           })}
         </div>
         <div className="pointer-events-none absolute inset-0">{game.board.map((piece, i) => piece ? <div key={piece.id} data-piece-id={piece.id} className="piece-position absolute" style={{ width: "12.5%", height: "12.5%", left: `${(i % 8) * 12.5}%`, top: `${Math.floor(i / 8) * 12.5}%`, zIndex: selected === i || game.last?.to === i ? 3 : 2 }}><img key={game.last?.to === i ? game.moves.length : 0} src={`/pieces/${piece.c}${piece.t}.svg`} alt="" draggable={false} className={`h-full w-full${game.last?.to === i ? " piece-hop" : ""}`} /></div> : null)}</div>
+        {mode === "chaos" && chaosEffect && <div aria-hidden="true" key={`${chaosEffect.at}-${chaosEffect.kind}-${game.moves.length}`} className={`chaos-impact chaos-impact--${chaosEffect.kind}`} style={{ left: `${(chaosEffect.at % 8) * 12.5}%`, top: `${Math.floor(chaosEffect.at / 8) * 12.5}%` }}><span>{chaosEffect.kind === "salvo-aim" || chaosEffect.kind === "aim" ? "⌖" : chaosEffect.kind === "block" ? "🛡" : chaosEffect.kind === "splash" ? "💧" : "💥"}</span></div>}
         {game.lastCheat && game.last && <div className="pop pointer-events-none absolute z-10 grid aspect-square w-[5.5%] place-items-center rounded-full bg-[#e0483c] text-[10px] font-black leading-none text-white shadow ring-1 ring-white/70" style={{ left: `${((game.last.to % 8) + 1) * 12.5}%`, top: `${Math.floor(game.last.to / 8) * 12.5}%`, transform: "translate(-105%, 8%)" }}>!</div>}
         {game.status !== "playing" && <div className="board-overlay pop absolute inset-0 z-20 grid place-items-center bg-black/55 p-4"><div className="game-over-card w-full max-w-[280px] overflow-hidden rounded-xl bg-[#262522] text-center shadow-2xl"><div className={`game-over-title px-4 py-4 text-xl font-extrabold ${game.status === "won" ? "bg-[#81b64c]" : game.status === "lost" ? "bg-[#a33a32]" : "bg-[#5d5b58]"}`}>{game.status === "won" ? "Вы победили! 🏆" : game.status === "lost" ? "Вы проиграли" : "Ничья"}</div><div className="game-over-body px-4 pb-4 pt-3"><p className="game-over-reason mb-3 text-sm text-[#c3c2c1]">{game.reason}</p><button type="button" onClick={() => { setDraftLevel(level); setShowSetup(true); }} disabled={starting || thinking} className="game-over-button btn-green w-full rounded-lg py-3 text-base">{starting ? "Открываем…" : "Новая партия"}</button></div></div></div>}
       </div></div>
 
-      <div className="player-row">{user.photo ? <img src={user.photo} alt="" className="avatar player-avatar object-cover" /> : <div className="avatar player-avatar">{user.name.slice(0, 1).toUpperCase()}</div>}<div className="player-details"><div className="player-name truncate">{user.name}</div><Captured pieces={game.lost.b} adv={diff > 0 ? diff : 0} /></div>{game.status === "playing" && <div className="turn-badge">{!ready ? "Загрузка…" : thinking ? "Ход бота…" : "Ваш ход"}</div>}</div>
+      <div className="player-row">{user.photo ? <img src={user.photo} alt="" className="avatar player-avatar object-cover" /> : <div className="avatar player-avatar">{user.name.slice(0, 1).toUpperCase()}</div>}<div className="player-details"><div className="player-name truncate">{user.name}</div><Captured pieces={game.lost.b} adv={diff > 0 ? diff : 0} /></div>{game.status === "playing" && <div className="turn-badge">{!ready ? "Загрузка…" : chaosResolving ? "Атака…" : thinking ? "Ход бота…" : "Ваш ход"}</div>}</div>
 
       <div className="game-actions"><button type="button" onClick={() => void resign()} disabled={game.status !== "playing" || !ready || thinking} className="btn-gray disabled:opacity-50">🏳️ Сдаться</button><button type="button" onClick={() => { if (!ready && pendingId.current) { setShowGate(true); return; } setDraftLevel(level); setShowSetup(true); }} disabled={starting || thinking || (!ready && !accessError && !pendingId.current && !firstGame.current)} className="btn-green disabled:opacity-50">{starting ? "Открываем…" : "♟️ Новая партия"}</button></div>
       <nav className="bottom-nav" aria-label="Навигация по приложению">{([['game','♟','Игра'],['leaderboard','♜','Рейтинг'],['friends','♞','Друзья'],['skins','◈','Скины'],['profile','●','Профиль']] as const).map(([id, icon, label]) => <button type="button" key={id} className={page === id ? 'active' : ''} aria-current={page === id ? 'page' : undefined} onClick={() => setPage(id)}><span aria-hidden="true">{icon}</span><small>{label}</small></button>)}</nav>
     </div>
-    {accessError ? <div className="inline-notice" role="alert">{accessError} <button type="button" onClick={() => setInitAttempt((value) => value + 1)}>Повторить</button></div> : notice && <div className="inline-notice" role="status">{notice}</div>}
+    {accessError && !showSetup && !showGate && !showChaosRules ? <div className="inline-notice" role="alert">{accessError} <button type="button" onClick={() => setInitAttempt((value) => value + 1)}>Повторить</button> <button type="button" onClick={() => { setDraftMode(mode); setDraftLevel(level); setShowSetup(true); }}>Новая партия</button></div> : !accessError && notice && <div className="inline-notice" role="status">{notice}</div>}
 
     {page !== "game" && <ProfileModal tab={page} onClose={closeProfile} onSkin={applySkin} onSupport={() => { setDonationMessage(""); setShowDonate(true); }} />}
 
     {showSetup && <div className="modal-backdrop"><div className="modal-card setup-card" role="dialog" aria-modal="true" aria-labelledby="setup-title" ref={setupRef}>
       {ready && <button type="button" className="modal-close" aria-label="Отменить" onClick={() => setShowSetup(false)}>×</button>}
-      <div className="modal-kicker"><span>♟</span> НОВАЯ ПАРТИЯ</div><h2 id="setup-title">Выберите соперника</h2>
-      <p className="modal-copy">Уровень нельзя изменить во время партии.{ready && game.status === "playing" ? " Перезапуск незавершённой рейтинговой партии засчитывается как поражение." : ""}</p>
-      <div className="setup-levels" role="group" aria-label="Уровень бота">{LEVELS.map((item, i) => <button key={item.name} type="button" onClick={() => setDraftLevel(i)} aria-pressed={draftLevel === i} className={draftLevel === i ? "active" : ""}><span aria-hidden="true">{item.icon}</span>{item.name}</button>)}</div>
+      <div className="modal-kicker"><span>♟</span> НОВАЯ ПАРТИЯ</div><h2 id="setup-title">Выберите режим</h2>
+      <div className="setup-modes" role="group" aria-label="Режим игры"><button type="button" aria-pressed={draftMode === "classic"} onClick={() => setDraftMode("classic")}>♟ Классический</button><button type="button" aria-pressed={draftMode === "chaos"} onClick={() => setDraftMode("chaos")}>🃏 Полный хаос без правил</button></div>
+      {draftMode === "chaos" && <div className="chaos-intro"><p>🎯 Цель: взять все фигуры бота, кроме короля.</p><p>♟ Ходите куда угодно. 🃏 Карты меняют ход и могут отбить взятие.</p><button type="button" onClick={() => setShowChaosRules(true)}>Как играть? →</button><small>Без рейтинга · сохранение на устройстве</small></div>}
+      <p className="modal-copy">{draftMode === "classic" ? "Уровень нельзя изменить во время партии." : "Карты тянутся случайно. Партия хранится на этом устройстве."}{ready && mode === "classic" && game.status === "playing" ? " Перезапуск незавершённой рейтинговой партии засчитывается как поражение." : ""}</p>
+      {draftMode === "classic" && <div className="setup-levels" role="group" aria-label="Уровень бота">{LEVELS.map((item, i) => <button key={item.name} type="button" onClick={() => setDraftLevel(i)} aria-pressed={draftLevel === i} className={draftLevel === i ? "active" : ""}><span aria-hidden="true">{item.icon}</span>{item.name}</button>)}</div>}
+      {accessError && <p className="setup-error" role="alert">{accessError} Попробуйте ещё раз.</p>}
       <button type="button" className="modal-primary" disabled={starting} onClick={() => void restart()}>{starting ? "Открываем…" : "Начать партию"}</button>
       {ready && <button type="button" className="modal-dismiss" onClick={() => setShowSetup(false)}>Продолжить текущую</button>}
+    </div></div>}
+
+    {showChaosRules && <div className="modal-backdrop" onClick={(event) => { if (event.target === event.currentTarget) closeChaosRules(); }}><div className="modal-card chaos-rules-modal" ref={chaosRulesRef} role="dialog" aria-modal="true" aria-labelledby="chaos-rules-title">
+      <div className="modal-kicker">♟ ШАХМАТЫ + КАРТЫ</div><h2 id="chaos-rules-title">Как играть в хаос</h2>
+      <div className="chaos-steps">
+        <p><b>1. Цель</b> Возьмите все фигуры бота, кроме короля. Королей брать нельзя.</p>
+        <p><b>2. Ход</b> Выберите свою фигуру, затем любую пустую клетку. Чтобы напасть — нажмите чужую фигуру.</p>
+        <p><b>3. Карта действия</b> В начале хода она выпадает сама: +2 и +4 дают несколько попыток, пропуск — ещё один ход, переворот меняет расположение фигур, дикая карта превращает фигуру в ферзя.</p>
+        <p><b>4. Морской залп ⚓</b> Если выпала эта карта, нажмите любую клетку. Чужая фигура на ней будет снята без карты защиты; пустая или своя клетка — промах. Королей не задеть. Бот стреляет так же.</p>
+        <p><b>5. Взятие и защита</b> При нападении противник автоматически тянет защитную карту. Старшая карта той же масти или козырь против другой масти отбивает атаку. Иначе фигура взята. Отбитая атака тоже тратит попытку.</p>
+        <p className="chaos-example"><b>Пример:</b> если козырь ♥, атаку 9♠ отобьют 10♠ или любая ♥. Если 9♠ сама козырь, её побьёт только старшая ♠.</p>
+        <p><b>Подсказки на доске:</b> ⌖ — прицел, 💥 — попадание, 🛡 — защита, 💧 — промах. Пока идёт атака, дождитесь результата.</p><p>Карта атаки и козырь показаны над доской. Карты случайны; партия без рейтинга.</p>
+      </div>
+      <button type="button" className="modal-primary" onClick={closeChaosRules}>Понятно!</button>
     </div></div>}
 
     {showGate && <div className="modal-backdrop" onClick={(event) => { if (event.target === event.currentTarget) closeGate(); }}><div className="modal-card gate-card" role="dialog" aria-modal="true" aria-labelledby="gate-title" aria-describedby="gate-description" ref={gateRef}>

@@ -29,3 +29,14 @@ test('a delayed Telegram serverless bridge is awaited before requests', async ()
   assert.deepEqual(await callEndpoint('access', { action: 'check' }), { name: 'access', input: { action: 'check' } });
   delete globalThis.window;
 });
+
+test('Telegram endpoint error codes survive the bridge and nullable results are accepted', async () => {
+  const app = { initData: 'signed', initDataUnsafe: { user: { id: 123 } }, Serverless: { call: (_name, input, cb) => {
+    if (input.action === 'current') cb(null, null);
+    else cb({ message: 'Эта партия уже закончилась.', parameters: { code: 'GAME_REUSED' } });
+  } } };
+  globalThis.window = browser(app);
+  await assert.rejects(callEndpoint('ratedGame', { action: 'start' }), e => e.message === 'Эта партия уже закончилась.' && e.code === 'GAME_REUSED');
+  assert.equal(await callEndpoint('ratedGame', { action: 'current' }), null);
+  delete globalThis.window;
+});

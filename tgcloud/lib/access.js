@@ -16,6 +16,8 @@ async function updateAccess(userId, gameId, confirm) {
     const current = normalizeAccess(expected);
     const confirmed = confirm ? { ...current, confirmed: true } : current;
     const result = gameId ? startAccess(confirmed, gameId) : { access: confirmed, allowed: true };
+    // Verify even an idempotent start or denial against the latest record.
+    // A stale read must not grant a game or deny a confirmed player.
     const next = result.allowed ? result.access : current;
     const saved = await storage.compareAndSwap(key, expected, next);
     if (saved.ok) return publicAccess(next, undefined, result.allowed);
@@ -37,6 +39,8 @@ export async function hasReservedGame(userId, gameId) {
   let expected = await storage.get(key);
   for (let attempt = 0; attempt < 12; attempt++) {
     const current = normalizeAccess(expected);
+    // An absent key can be atomically compared only by creating the empty
+    // record. This grants nothing and does not increment gamesStarted.
     const checked = await storage.compareAndSwap(key, expected, expected ?? current);
     if (checked.ok) return current.startedIds.includes(gameId);
     expected = checked.value;

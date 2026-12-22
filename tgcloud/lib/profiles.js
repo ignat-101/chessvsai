@@ -18,6 +18,8 @@ export async function getProfile(id) { return storage.get(key(id), { consistent:
 export async function updateProfile(id, change, createUser = null) {
   if (!validId(id)) throw new EndpointError('Некорректный игрок.', { code: 'INVALID_USER' });
   let expected = await storage.get(key(id));
+  // A normal read may be stale. CAS checks it atomically and returns the latest
+  // value on conflict, avoiding a rate-limited consistent read on every move.
   if (!expected && !createUser) expected = await storage.get(key(id), { consistent: true });
   for (let i = 0; i < 30; i++) {
     if (!expected && !createUser) throw new EndpointError('Игрок не найден. Попросите его открыть игру.', { code: 'PROFILE_NOT_FOUND' });
@@ -37,6 +39,8 @@ export async function updateProfile(id, change, createUser = null) {
       throw error;
     }
     const next = changed ?? current;
+    // Even an unchanged result must be checked: a stale read may contain an
+    // old match or name. Never return it until the atomic comparison succeeds.
     const result = await storage.compareAndSwap(key(id), expected, next);
     if (result.ok) return next;
     expected = result.value;
